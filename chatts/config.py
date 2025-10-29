@@ -1,0 +1,101 @@
+import os
+
+DEFAULT_CONFIG_PATH = 'config/synthetic.json'
+ENCODING_METHOD = 'sp'
+SEQ_LEN = None  # Set to none for random seq_len
+TOTAL_CNT = 10
+CONFIG_PATH = os.getenv('CHATTS_CONFIG_PATH', DEFAULT_CONFIG_PATH)
+OUTPUT_DIR = os.getenv('CHATTS_OUTPUT_DIR', '/home2/lijinbo/Projects/AnomalyLlava-Dataset-master/data_generate')
+OUTPUT_DATASET = f'{OUTPUT_DIR}/result/template_qa_{TOTAL_CNT}_{ENCODING_METHOD}.jsonl'
+OUTPUT_LABEL = f'{OUTPUT_DIR}/labels/template_qa_{TOTAL_CNT}_{ENCODING_METHOD}.json'
+
+ALL_ATTRIBUTE_SET = {
+    "overall_attribute": {
+        "seasonal": {
+            # not randomly yet
+            "no periodic fluctuation": 0.1,  # no seasonal anmalies
+            # "sin periodic fluctuation": 0.3,
+            # "square periodic fluctuation": 0.05,
+            # "triangle periodic fluctuation": 0.05,
+            # "wavelet periodic fluctuation": 0.3,
+        },
+        "trend": {
+            # "decrease": 0.2,
+            # "increase": 0.2,
+            "keep steady": 0.2,
+            # "multiple": 0.3,
+            # "arima": 0.2
+        },
+        "frequency": {
+            # decided by seasonal[period], randomness comes from period, else no periodicity,
+            "high frequency": 0.5,
+            "low frequency": 0.5
+        },
+        "noise": {
+            # "low noise": 0.25,
+            # "moderate noise": 0.25,
+            # "high noise": 0.25,
+            "almost no noise": 0.25,
+        }
+    },
+    
+    # randomly
+    "seasonal_anomalies": {
+        "common": {
+            "none": 10,  # refers to no anomaly
+            "waveform_inversion": 5,
+            "amplitude_scaling": 5,
+            "noise_injection": 5,
+            "frequency_change": 5
+        },
+        "sin": {
+            "waveform_change": 5,
+            "phase_shift": 5,
+            "add_harmonic": 3,
+            "remove_harmonic": 3,
+            "modify_harmonic_phase": 3,
+            "modify_harmonic_amp_mod": 3,
+            "modify_harmonic_mod_freq": 3,
+            "modify_harmonic_mod_phase": 3
+        },
+        "square": {
+            "pulse_shift": 5,
+            "pulse_width_modulation": 5
+        },
+        "triangle": {
+            "pulse_shift": 5,
+            "pulse_width_modulation": 5
+        },
+        "wavelet": {
+            "family_change": 5,
+            "scale_change": 5,
+            "shift_change": 5,
+            "amplitude_change": 5,
+            "add_wavelet": 3,
+            "remove_wavelet": 3
+        }
+    },
+
+    "change": {
+        "shake": 4,
+        "upward spike": 12,
+        "downward spike": 10,
+        "continuous upward spike": 4,
+        "continuous downward spike": 2,
+        "upward convex": 2,
+        "downward convex": 2,
+        "sudden increase": 2,
+        "sudden decrease": 2,
+        "rapid rise followed by slow decline": 2,
+        "slow rise followed by rapid decline": 2,
+        "rapid decline followed by slow rise": 2,
+        "slow decline followed by rapid rise": 2,
+        "decrease after upward spike": 3,
+        "increase after downward spike": 3,
+        "increase after upward spike": 3,
+        "decrease after downward spike": 3,
+        "wide upward spike": 3,
+        "wide downward spike": 3,
+        "outlier": 40
+    }
+}

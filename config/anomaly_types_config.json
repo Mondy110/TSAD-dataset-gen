@@ -1,0 +1,72 @@
+{
+    "anomaly_types": {
+        "seasonal_anomalies": {
+            "common": {
+                "none": "No seasonal anomaly",
+                "waveform_inversion": "Invert the waveform", 
+                "amplitude_scaling": "Scale the amplitude",
+                "noise_injection": "Inject noise into the signal",
+                "frequency_change": "Change the frequency"
+            },
+            "sin": {
+                "waveform_change": "Change the sine waveform",
+                "phase_shift": "Shift the phase of sine wave",
+                "add_harmonic": "Add harmonic to sine wave",
+                "remove_harmonic": "Remove harmonic from sine wave", 
+                "modify_harmonic_phase": "Modify harmonic phase",
+                "modify_harmonic_amp_mod": "Modify harmonic amplitude modulation",
+                "modify_harmonic_mod_freq": "Modify harmonic modulation frequency",
+                "modify_harmonic_mod_phase": "Modify harmonic modulation phase"
+            },
+            "square": {
+                "pulse_shift": "Shift the pulse timing",
+                "pulse_width_modulation": "Modify pulse width"
+            },
+            "triangle": {
+                "pulse_shift": "Shift the pulse timing", 
+                "pulse_width_modulation": "Modify pulse width"
+            },
+            "wavelet": {
+                "family_change": "Change wavelet family",
+                "scale_change": "Change wavelet scale",
+                "shift_change": "Shift wavelet position",
+                "amplitude_change": "Change wavelet amplitude",
+                "add_wavelet": "Add additional wavelet",
+                "remove_wavelet": "Remove wavelet component"
+            }
+        },
+        "change_anomalies": {
+            "shake": "Random fluctuations or shake",
+            "upward spike": "Sharp increase in values",
+            "downward spike": "Sharp decrease in values", 
+            "continuous upward spike": "Sustained increase",
+            "continuous downward spike": "Sustained decrease",
+            "upward convex": "Convex upward curve",
+            "downward convex": "Convex downward curve",
+            "sudden increase": "Abrupt step increase",
+            "sudden decrease": "Abrupt step decrease",
+            "rapid rise followed by slow decline": "Quick rise then gradual fall",
+            "slow rise followed by rapid decline": "Gradual rise then quick fall",
+            "rapid decline followed by slow rise": "Quick fall then gradual rise",
+            "slow decline followed by rapid rise": "Gradual fall then quick rise",
+            "decrease after upward spike": "Drop following spike up",
+            "increase after downward spike": "Rise following spike down",
+            "increase after upward spike": "Further rise after spike up", 
+            "decrease after downward spike": "Further drop after spike down",
+            "wide upward spike": "Broad upward anomaly",
+            "wide downward spike": "Broad downward anomaly",
+            "outlier": "Single point outlier"
+        }
+    },
+    "generation_config": {
+        "default_seq_len": 2500,
+        "default_samples_per_type": 10,
+        "max_retries": 100,
+        "anomaly_ratio_threshold": 0.35
+    },
+    "output_config": {
+        "base_dir": "data_generate",
+        "sequential_dir": "sequential_samples",
+        "by_type_dir": "by_anomaly_type"
+    }
+}
