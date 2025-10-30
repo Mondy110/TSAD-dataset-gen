@@ -60,7 +60,24 @@ def generate_random_attributes(overall_attribute: Dict[str, Dict[str, float]], c
 
     return description
 
-def generate_controlled_attributes(attribute_set, change_positions: Optional[List[Tuple[Optional[int], Optional[float]]]] = None):
+def generate_controlled_attributes(attribute_set, change_positions: Optional[List[Tuple[Optional[int], Optional[float]]]] = None, num_seasonal_anomalies: Optional[int] = None):
+    """
+    从 attribute_set 生成受控属性。
+    
+    Parameters:
+    ----------
+    attribute_set : dict
+        属性集合，通常来自 synthetic.json 中的 metric 配置
+    change_positions : list of tuple, optional
+        局部变化的位置和振幅列表
+    num_seasonal_anomalies : int, optional
+        季节性异常的数量。如果为 None，会根据情况自动确定
+    
+    Returns:
+    -------
+    dict
+        生成的属性字典，包含 num_seasonal_anomalies 字段
+    """
     if change_positions is None:
         change_positions = [(None, None) for _ in range(random.randint(0, 3))]
     description = {}
@@ -118,6 +135,17 @@ def generate_controlled_attributes(attribute_set, change_positions: Optional[Lis
     if description["trend"]['type'] == "arima":
         description["noise"]["type"] = "almost no noise"
     
+    # 确定季节性异常数量（与 generate_attributes_from_set 保持一致）
+    if num_seasonal_anomalies is None:
+        if description["seasonal"]['type'] != "no periodic fluctuation":
+            # 有周期性时，可能有季节性异常
+            num_seasonal_anomalies = np.random.choice([0, 1], p=[0.7, 0.3])
+        else:
+            # 无周期性时，不会有季节性异常
+            num_seasonal_anomalies = 0
+    
+    description['num_seasonal_anomalies'] = num_seasonal_anomalies
+    
     return description
 
 def generate_seasonal_wave(period, amplitude_list, split_points, seq_len, wave_type=None, params_dict=None):
@@ -126,7 +154,7 @@ def generate_seasonal_wave(period, amplitude_list, split_points, seq_len, wave_t
     data = np.zeros(seq_len)
     base_frequency = 1 / period
 
-    # Amplitude series
+    # Amplitude series  
     amplitude_series = np.zeros(seq_len)
     for i in range(len(amplitude_list)):
         amplitude_series[split_points[i]:split_points[i + 1]] = amplitude_list[i]
@@ -534,7 +562,7 @@ def generate_random_intervals(n: int, num_generated: Optional[int]=None) -> list
     return []
 
 
-def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_anomalies=None, is_seasonal_anomaly=False):
+def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_anomalies=None):
     y_normal = np.zeros(seq_len)
     y_abnormal = np.zeros(seq_len)
     if "no period" not in attribute_pool["seasonal"]['type']:
@@ -583,265 +611,264 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
         anomaly_weights = list(valid_anomalies.values())
         total_weight = sum(anomaly_weights)
         anomaly_probs = [w / total_weight for w in anomaly_weights]
-        if is_seasonal_anomaly: 
-            # Apply anomalies to selected periods
-            for k, len_ in anomaly_cycle_indices:
-                start = int(k * period)
-                end = min(int((k + len_) * period), seq_len)
-                segment_length = end - start
-                segment_idx = next((i for i, sp in enumerate(split_points[1:]) if sp > start), len(amp) - 1)
-                cur_amp = amp[segment_idx]
 
-                # Select anomaly subinterval length
-                anomaly_len = random.randint(max(1, int(0.2 * period * len_)), max(1, int(period * len_)))
-                if anomaly_len > segment_length:
-                    anomaly_len = segment_length
+        for k, len_ in anomaly_cycle_indices:
+            start = int(k * period)
+            end = min(int((k + len_) * period), seq_len)
+            segment_length = end - start
+            segment_idx = next((i for i, sp in enumerate(split_points[1:]) if sp > start), len(amp) - 1)
+            cur_amp = amp[segment_idx]
 
-                anomaly_start_idx, anomaly_len = find_high_variance_subinterval(normal_wave, start, end, anomaly_len)
-                anomaly_end_idx = min(anomaly_start_idx + anomaly_len, seq_len)
+            # Select anomaly subinterval length
+            anomaly_len = random.randint(max(1, int(0.2 * period * len_)), max(1, int(period * len_)))
+            if anomaly_len > segment_length:
+                anomaly_len = segment_length
 
-                # Select anomaly type
-                anomaly_type = select_anomaly_type if select_anomaly_type else str(
-                    np.random.choice(anomaly_types, p=anomaly_probs)
+            anomaly_start_idx, anomaly_len = find_high_variance_subinterval(normal_wave, start, end, anomaly_len)
+            anomaly_end_idx = min(anomaly_start_idx + anomaly_len, seq_len)
+
+            # Select anomaly type
+            anomaly_type = select_anomaly_type if select_anomaly_type else str(
+                np.random.choice(anomaly_types, p=anomaly_probs)
+            )
+            if anomaly_type == "none":
+                continue
+
+            # Copy params_dict for modification
+            anomaly_params_dict = copy.deepcopy(params_dict)
+
+            # Generate anomaly waveform for the entire cycle, apply to subinterval
+            if anomaly_type == "waveform_change" and wave_type == 'sin':
+                anomaly_wave_type = random.choice(["square", "triangle"])
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, anomaly_wave_type
                 )
-                if anomaly_type == "none":
-                    continue
+                anomaly_details = f"A seasonal waveform change anomaly, with the sine wave transformed to a {anomaly_wave_type} wave in the subinterval"
 
-                # Copy params_dict for modification
-                anomaly_params_dict = copy.deepcopy(params_dict)
+            elif anomaly_type == "frequency_change":
+                anomaly_period = rand_union(0.5, 0.8, 1.4, 2.0) * period
+                anomaly_wave, _ = generate_seasonal_wave(
+                    # (need further confirmation) add --> anomaly_params_dict
+                    anomaly_period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = f"A seasonal period change anomaly, with the period adjusted to {anomaly_period:.1f} in the subinterval"
 
-                # Generate anomaly waveform for the entire cycle, apply to subinterval
-                if anomaly_type == "waveform_change" and wave_type == 'sin':
-                    anomaly_wave_type = random.choice(["square", "triangle"])
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, anomaly_wave_type
-                    )
-                    anomaly_details = f"A seasonal waveform change anomaly, with the sine wave transformed to a {anomaly_wave_type} wave in the subinterval"
-
-                elif anomaly_type == "frequency_change":
-                    anomaly_period = rand_union(0.5, 0.8, 1.4, 2.0) * period
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        # (need further confirmation) add --> anomaly_params_dict
-                        anomaly_period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = f"A seasonal period change anomaly, with the period adjusted to {anomaly_period:.1f} in the subinterval"
-
-                elif anomaly_type == "phase_shift" and wave_type == 'sin':
+            elif anomaly_type == "phase_shift" and wave_type == 'sin':
+                phase_shift = random.uniform(0, 2 * np.pi)
+                # add --> or abs(phase_shift - 2 * np.pi) < 0.1
+                # whether to increase the threshold
+                while abs(phase_shift) < 0.1 or abs(phase_shift - 2 * np.pi) < 0.1:  # Ensure at least 0.1 radian change
                     phase_shift = random.uniform(0, 2 * np.pi)
-                    # add --> or abs(phase_shift - 2 * np.pi) < 0.1
-                    # whether to increase the threshold
-                    while abs(phase_shift) < 0.1 or abs(phase_shift - 2 * np.pi) < 0.1:  # Ensure at least 0.1 radian change
-                        phase_shift = random.uniform(0, 2 * np.pi)
-                    for harmonic in anomaly_params_dict['harmonics']:
-                        harmonic['phase'] += phase_shift
+                for harmonic in anomaly_params_dict['harmonics']:
+                    harmonic['phase'] += phase_shift
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = f"A seasonal phase shift anomaly, with a shift of {phase_shift:.2f} radians applied in the subinterval"
+
+            elif anomaly_type == "add_harmonic" and wave_type == 'sin':
+                if len(anomaly_params_dict['harmonics']) < max(1, min(int(period) // 6, 10)):
+                    new_harmonic = {
+                        'phase': random.uniform(0, 2 * np.pi),
+                        'amp_mod_depth': random.uniform(0, 0.05),
+                        'mod_freq_factor': random.uniform(1, 3),
+                        'mod_phase': random.uniform(0, 2 * np.pi)
+                    }
+                    anomaly_params_dict['harmonics'].append(new_harmonic)
+                    anomaly_params_dict['num_harmonics'] += 1
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = f"A seasonal phase shift anomaly, with a shift of {phase_shift:.2f} radians applied in the subinterval"
+                    anomaly_details = "A seasonal harmonic addition anomaly, with an additional harmonic introduced in the subinterval"
+                else:
+                    anomaly_wave = normal_wave[start:end]
+                    anomaly_details = "An attempted seasonal harmonic addition anomaly, with no change due to the maximum harmonic count being reached"
 
-                elif anomaly_type == "add_harmonic" and wave_type == 'sin':
-                    if len(anomaly_params_dict['harmonics']) < max(1, min(int(period) // 6, 10)):
-                        new_harmonic = {
-                            'phase': random.uniform(0, 2 * np.pi),
-                            'amp_mod_depth': random.uniform(0, 0.05),
-                            'mod_freq_factor': random.uniform(1, 3),
-                            'mod_phase': random.uniform(0, 2 * np.pi)
-                        }
-                        anomaly_params_dict['harmonics'].append(new_harmonic)
-                        anomaly_params_dict['num_harmonics'] += 1
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal harmonic addition anomaly, with an additional harmonic introduced in the subinterval"
-                    else:
-                        anomaly_wave = normal_wave[start:end]
-                        anomaly_details = "An attempted seasonal harmonic addition anomaly, with no change due to the maximum harmonic count being reached"
+            elif anomaly_type == "remove_harmonic" and wave_type == 'sin':
+                if len(anomaly_params_dict['harmonics']) > 1:
+                    remove_idx = random.randint(0, len(anomaly_params_dict['harmonics']) - 1)
+                    del anomaly_params_dict['harmonics'][remove_idx]
+                    anomaly_params_dict['num_harmonics'] -= 1
+                    anomaly_wave, _ = generate_seasonal_wave(
+                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                    )
+                    anomaly_details = "A seasonal harmonic removal anomaly, with one harmonic omitted in the subinterval"
+                else:
+                    anomaly_wave = normal_wave[start:end]
+                    anomaly_details = "An attempted seasonal harmonic removal anomaly, with no change as only one harmonic remains"
 
-                elif anomaly_type == "remove_harmonic" and wave_type == 'sin':
-                    if len(anomaly_params_dict['harmonics']) > 1:
-                        remove_idx = random.randint(0, len(anomaly_params_dict['harmonics']) - 1)
-                        del anomaly_params_dict['harmonics'][remove_idx]
-                        anomaly_params_dict['num_harmonics'] -= 1
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal harmonic removal anomaly, with one harmonic omitted in the subinterval"
-                    else:
-                        anomaly_wave = normal_wave[start:end]
-                        anomaly_details = "An attempted seasonal harmonic removal anomaly, with no change as only one harmonic remains"
-
-                elif anomaly_type == "modify_harmonic_phase" and wave_type == 'sin':
-                    if anomaly_params_dict['harmonics']:
-                        harmonic = random.choice(anomaly_params_dict['harmonics'])
-                        original_phase = harmonic['phase']
+            elif anomaly_type == "modify_harmonic_phase" and wave_type == 'sin':
+                if anomaly_params_dict['harmonics']:
+                    harmonic = random.choice(anomaly_params_dict['harmonics'])
+                    original_phase = harmonic['phase']
+                    harmonic['phase'] = random.uniform(0, 2 * np.pi)
+                    # whether to increase the threshold, affect the harmonic phase
+                    while abs(harmonic['phase'] - original_phase) < 0.6:
                         harmonic['phase'] = random.uniform(0, 2 * np.pi)
-                        # whether to increase the threshold, affect the harmonic phase
-                        while abs(harmonic['phase'] - original_phase) < 0.6:
-                            harmonic['phase'] = random.uniform(0, 2 * np.pi)
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal harmonic phase anomaly, with the phase of a harmonic altered in the subinterval"
+                    anomaly_wave, _ = generate_seasonal_wave(
+                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                    )
+                    anomaly_details = "A seasonal harmonic phase anomaly, with the phase of a harmonic altered in the subinterval"
 
-                elif anomaly_type == "modify_harmonic_amp_mod" and wave_type == 'sin':
-                    if anomaly_params_dict['harmonics']:
-                        harmonic = random.choice(anomaly_params_dict['harmonics'])
-                        original_amp_mod_depth = harmonic['amp_mod_depth']
+            elif anomaly_type == "modify_harmonic_amp_mod" and wave_type == 'sin':
+                if anomaly_params_dict['harmonics']:
+                    harmonic = random.choice(anomaly_params_dict['harmonics'])
+                    original_amp_mod_depth = harmonic['amp_mod_depth']
+                    harmonic['amp_mod_depth'] = random.uniform(0, 0.05)
+                    while abs(harmonic['amp_mod_depth'] - original_amp_mod_depth) < 0.01:
                         harmonic['amp_mod_depth'] = random.uniform(0, 0.05)
-                        while abs(harmonic['amp_mod_depth'] - original_amp_mod_depth) < 0.01:
-                            harmonic['amp_mod_depth'] = random.uniform(0, 0.05)
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal harmonic amplitude modulation anomaly, with the modulation depth of a harmonic adjusted in the subinterval"
+                    anomaly_wave, _ = generate_seasonal_wave(
+                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                    )
+                    anomaly_details = "A seasonal harmonic amplitude modulation anomaly, with the modulation depth of a harmonic adjusted in the subinterval"
 
-                elif anomaly_type == "modify_harmonic_mod_freq" and wave_type == 'sin':
-                    if anomaly_params_dict['harmonics']:
-                        harmonic = random.choice(anomaly_params_dict['harmonics'])
-                        original_mod_freq_factor = harmonic['mod_freq_factor']
+            elif anomaly_type == "modify_harmonic_mod_freq" and wave_type == 'sin':
+                if anomaly_params_dict['harmonics']:
+                    harmonic = random.choice(anomaly_params_dict['harmonics'])
+                    original_mod_freq_factor = harmonic['mod_freq_factor']
+                    harmonic['mod_freq_factor'] = random.uniform(1, 3)
+                    while abs(harmonic['mod_freq_factor'] - original_mod_freq_factor) < 0.1:
                         harmonic['mod_freq_factor'] = random.uniform(1, 3)
-                        while abs(harmonic['mod_freq_factor'] - original_mod_freq_factor) < 0.1:
-                            harmonic['mod_freq_factor'] = random.uniform(1, 3)
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal harmonic modulation frequency anomaly, with the modulation frequency factor of a harmonic changed in the subinterval"
+                    anomaly_wave, _ = generate_seasonal_wave(
+                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                    )
+                    anomaly_details = "A seasonal harmonic modulation frequency anomaly, with the modulation frequency factor of a harmonic changed in the subinterval"
 
-                elif anomaly_type == "modify_harmonic_mod_phase" and wave_type == 'sin':
-                    if anomaly_params_dict['harmonics']:
-                        harmonic = random.choice(anomaly_params_dict['harmonics'])
-                        original_mod_phase = harmonic['mod_phase']
+            elif anomaly_type == "modify_harmonic_mod_phase" and wave_type == 'sin':
+                if anomaly_params_dict['harmonics']:
+                    harmonic = random.choice(anomaly_params_dict['harmonics'])
+                    original_mod_phase = harmonic['mod_phase']
+                    harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
+                    # whether to increase the threshold, affect the harmonic amplitude phase
+                    while abs(harmonic['mod_phase'] - original_mod_phase) < 0.1:
                         harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
-                        # whether to increase the threshold, affect the harmonic amplitude phase
-                        while abs(harmonic['mod_phase'] - original_mod_phase) < 0.1:
-                            harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal harmonic modulation phase anomaly, with the modulation phase of a harmonic modified in the subinterval"
-
-                elif anomaly_type == "pulse_shift" and wave_type in ['square', 'triangle']:
-                    shift = rand_union(-0.3, -0.1, 0.1, 0.3)
-                    anomaly_params_dict['start'] = (anomaly_params_dict['start'] + shift) % 1
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = f"A seasonal pulse shift anomaly, with the pulse starting point shifted by {shift:.2f} in the subinterval"
+                    anomaly_details = "A seasonal harmonic modulation phase anomaly, with the modulation phase of a harmonic modified in the subinterval"
 
-                elif anomaly_type == "pulse_width_modulation" and wave_type in ['square', 'triangle']:
-                    scale = rand_union(0.5, 0.8, 1.4, 2.0)
-                    new_duration = anomaly_params_dict['duration'] * scale
-                    max_duration = 1 - anomaly_params_dict['start']
-                    anomaly_params_dict['duration'] = min(new_duration, max_duration)
+            elif anomaly_type == "pulse_shift" and wave_type in ['square', 'triangle']:
+                shift = rand_union(-0.3, -0.1, 0.1, 0.3)
+                anomaly_params_dict['start'] = (anomaly_params_dict['start'] + shift) % 1
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = f"A seasonal pulse shift anomaly, with the pulse starting point shifted by {shift:.2f} in the subinterval"
+
+            elif anomaly_type == "pulse_width_modulation" and wave_type in ['square', 'triangle']:
+                scale = rand_union(0.5, 0.8, 1.4, 2.0)
+                new_duration = anomaly_params_dict['duration'] * scale
+                max_duration = 1 - anomaly_params_dict['start']
+                anomaly_params_dict['duration'] = min(new_duration, max_duration)
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = f"A seasonal pulse width anomaly, with the pulse width scaled by a factor of {scale:.2f} in the subinterval"
+
+            elif anomaly_type == "family_change" and wave_type == 'wavelet':
+                all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
+                current_families = [comp['family'] for comp in anomaly_params_dict['wavelet_components']]
+                new_family = random.choice([f for f in all_wavelet_families if f not in current_families] or all_wavelet_families)
+                # change all families?
+                for comp in anomaly_params_dict['wavelet_components']:
+                    comp['family'] = new_family
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = f"A seasonal wavelet family anomaly, with the wavelet family changed to {new_family} in the subinterval"
+
+            elif anomaly_type == "scale_change" and wave_type == 'wavelet':
+                for comp in anomaly_params_dict['wavelet_components']:
+                    for wp in comp['wavelets']:
+                        original_s = wp['s']
+                        wp['s'] *= rand_union(0.5, 0.8, 1.4, 2.0)
+                        # whether to increase the threshold
+                        while abs(wp['s'] - original_s) < 0.2 * original_s:
+                            wp['s'] = original_s * rand_union(0.5, 0.8, 1.4, 2.0)
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = "A seasonal wavelet scale anomaly, with the scales of wavelets modified in the subinterval"
+
+            elif anomaly_type == "shift_change" and wave_type == 'wavelet':
+                for comp in anomaly_params_dict['wavelet_components']:
+                    for wp in comp['wavelets']:
+                        original_tau = wp['tau']
+                        wp['tau'] = (wp['tau'] + random.uniform(-period/4, period/4)) % period
+                        # whether to increase the threshold
+                        while abs(wp['tau'] - original_tau) < 0.2 * period:
+                            wp['tau'] = (original_tau + random.uniform(-period/4, period/4)) % period
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = "A seasonal wavelet shift anomaly, with the shifts of wavelets altered in the subinterval"
+
+            elif anomaly_type == "amplitude_change" and wave_type == 'wavelet':
+                for comp in anomaly_params_dict['wavelet_components']:
+                    for wp in comp['wavelets']:
+                        original_A = wp['A']
+                        wp['A'] *= rand_union(0.5, 0.8, 1.4, 2.0)
+                        # whether to increase the threshold
+                        while abs(wp['A'] - original_A) < 0.2 * original_A:
+                            wp['A'] = original_A * rand_union(0.5, 0.8, 1.4, 2.0)
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = "A seasonal wavelet amplitude anomaly, with the amplitudes of wavelets adjusted in the subinterval"
+
+            elif anomaly_type == "add_wavelet" and wave_type == 'wavelet':
+                all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
+                new_family = random.choice(all_wavelet_families)
+                new_wavelets = [{
+                    's': random.uniform(period / 4, period / 2),
+                    'tau': random.uniform(0, period),
+                    'A': random.uniform(0.5, 1.0)
+                }]
+                anomaly_params_dict['wavelet_components'].append({'family': new_family, 'wavelets': new_wavelets})
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                anomaly_details = "A seasonal wavelet addition anomaly, with a new wavelet component added in the subinterval"
+
+            elif anomaly_type == "remove_wavelet" and wave_type == 'wavelet':
+                if len(anomaly_params_dict['wavelet_components']) > 1:
+                    remove_idx = random.randint(0, len(anomaly_params_dict['wavelet_components']) - 1)
+                    del anomaly_params_dict['wavelet_components'][remove_idx]
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = f"A seasonal pulse width anomaly, with the pulse width scaled by a factor of {scale:.2f} in the subinterval"
+                    anomaly_details = "A seasonal wavelet removal anomaly, with one wavelet component removed in the subinterval"
+                else:
+                    anomaly_wave = normal_wave[start:end]
+                    anomaly_details = "An attempted seasonal wavelet removal anomaly, with no change as only one wavelet component remains"
 
-                elif anomaly_type == "family_change" and wave_type == 'wavelet':
-                    all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
-                    current_families = [comp['family'] for comp in anomaly_params_dict['wavelet_components']]
-                    new_family = random.choice([f for f in all_wavelet_families if f not in current_families] or all_wavelet_families)
-                    # change all families?
-                    for comp in anomaly_params_dict['wavelet_components']:
-                        comp['family'] = new_family
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = f"A seasonal wavelet family anomaly, with the wavelet family changed to {new_family} in the subinterval"
+            elif anomaly_type == "waveform_inversion":
+                anomaly_wave = -normal_wave[start:end]
+                anomaly_details = "A seasonal waveform inversion anomaly, with the waveform inverted in the subinterval"
 
-                elif anomaly_type == "scale_change" and wave_type == 'wavelet':
-                    for comp in anomaly_params_dict['wavelet_components']:
-                        for wp in comp['wavelets']:
-                            original_s = wp['s']
-                            wp['s'] *= rand_union(0.5, 0.8, 1.4, 2.0)
-                            # whether to increase the threshold
-                            while abs(wp['s'] - original_s) < 0.2 * original_s:
-                                wp['s'] = original_s * rand_union(0.5, 0.8, 1.4, 2.0)
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal wavelet scale anomaly, with the scales of wavelets modified in the subinterval"
+            elif anomaly_type == "amplitude_scaling":
+                scale_factor = rand_union(0.5, 0.8, 1.4, 2.0)
+                anomaly_wave = normal_wave[start:end] * scale_factor
+                anomaly_details = f"A seasonal amplitude scaling anomaly, with the amplitude scaled by {scale_factor:.2f} in the subinterval"
 
-                elif anomaly_type == "shift_change" and wave_type == 'wavelet':
-                    for comp in anomaly_params_dict['wavelet_components']:
-                        for wp in comp['wavelets']:
-                            original_tau = wp['tau']
-                            wp['tau'] = (wp['tau'] + random.uniform(-period/4, period/4)) % period
-                            # whether to increase the threshold
-                            while abs(wp['tau'] - original_tau) < 0.2 * period:
-                                wp['tau'] = (original_tau + random.uniform(-period/4, period/4)) % period
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal wavelet shift anomaly, with the shifts of wavelets altered in the subinterval"
+            elif anomaly_type == "noise_injection":
+                # whether to increase the threshold
+                noise_level = random.uniform(0.05, 0.1) * cur_amp
+                noise = np.random.normal(0, noise_level, segment_length)
+                anomaly_wave = normal_wave[start:end] + noise
+                anomaly_details = f"A seasonal noise injection anomaly, with noise of level {noise_level:.2f} added in the subinterval"
 
-                elif anomaly_type == "amplitude_change" and wave_type == 'wavelet':
-                    for comp in anomaly_params_dict['wavelet_components']:
-                        for wp in comp['wavelets']:
-                            original_A = wp['A']
-                            wp['A'] *= rand_union(0.5, 0.8, 1.4, 2.0)
-                            # whether to increase the threshold
-                            while abs(wp['A'] - original_A) < 0.2 * original_A:
-                                wp['A'] = original_A * rand_union(0.5, 0.8, 1.4, 2.0)
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal wavelet amplitude anomaly, with the amplitudes of wavelets adjusted in the subinterval"
-
-                elif anomaly_type == "add_wavelet" and wave_type == 'wavelet':
-                    all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
-                    new_family = random.choice(all_wavelet_families)
-                    new_wavelets = [{
-                        's': random.uniform(period / 4, period / 2),
-                        'tau': random.uniform(0, period),
-                        'A': random.uniform(0.5, 1.0)
-                    }]
-                    anomaly_params_dict['wavelet_components'].append({'family': new_family, 'wavelets': new_wavelets})
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal wavelet addition anomaly, with a new wavelet component added in the subinterval"
-
-                elif anomaly_type == "remove_wavelet" and wave_type == 'wavelet':
-                    if len(anomaly_params_dict['wavelet_components']) > 1:
-                        remove_idx = random.randint(0, len(anomaly_params_dict['wavelet_components']) - 1)
-                        del anomaly_params_dict['wavelet_components'][remove_idx]
-                        anomaly_wave, _ = generate_seasonal_wave(
-                            period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                        )
-                        anomaly_details = "A seasonal wavelet removal anomaly, with one wavelet component removed in the subinterval"
-                    else:
-                        anomaly_wave = normal_wave[start:end]
-                        anomaly_details = "An attempted seasonal wavelet removal anomaly, with no change as only one wavelet component remains"
-
-                elif anomaly_type == "waveform_inversion":
-                    anomaly_wave = -normal_wave[start:end]
-                    anomaly_details = "A seasonal waveform inversion anomaly, with the waveform inverted in the subinterval"
-
-                elif anomaly_type == "amplitude_scaling":
-                    scale_factor = rand_union(0.5, 0.8, 1.4, 2.0)
-                    anomaly_wave = normal_wave[start:end] * scale_factor
-                    anomaly_details = f"A seasonal amplitude scaling anomaly, with the amplitude scaled by {scale_factor:.2f} in the subinterval"
-
-                elif anomaly_type == "noise_injection":
-                    # whether to increase the threshold
-                    noise_level = random.uniform(0.05, 0.1) * cur_amp
-                    noise = np.random.normal(0, noise_level, segment_length)
-                    anomaly_wave = normal_wave[start:end] + noise
-                    anomaly_details = f"A seasonal noise injection anomaly, with noise of level {noise_level:.2f} added in the subinterval"
-
-                # Apply anomaly to subinterval
-                # existing a small bias
-                y_abnormal[anomaly_start_idx:anomaly_end_idx] = anomaly_wave[anomaly_start_idx - start:anomaly_end_idx - start]
-                # Record anomaly details
-                attribute_pool["seasonal_anomalies"].append({
-                    "type": anomaly_type,
-                    "start": anomaly_start_idx,
-                    "end": anomaly_end_idx,
-                    "indice": (k, len_),
-                    "details": anomaly_details
-                })
+            # Apply anomaly to subinterval
+            # existing a small bias
+            y_abnormal[anomaly_start_idx:anomaly_end_idx] = anomaly_wave[anomaly_start_idx - start:anomaly_end_idx - start]
+            # Record anomaly details
+            attribute_pool["seasonal_anomalies"].append({
+                "type": anomaly_type,
+                "start": anomaly_start_idx,
+                "end": anomaly_end_idx,
+                "indice": (k, len_),
+                "details": anomaly_details
+            })
 
         # Update seasonal description
         attribute_pool["seasonal"]['detail'] = f"Time series shows {attribute_pool['seasonal']['type']}: "
@@ -861,7 +888,7 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
         attribute_pool["seasonal"]['detail'] = f"No periodic fluctuations observed, showing {attribute_pool['seasonal']['type']}."
     return y_normal, y_abnormal
 
-def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=True, is_multi=False, is_local_anomaly=False):
+def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=True, is_multi=False):
     """
     Generate a time series with local characteristics based on the given attribute pool.
     Parameters:
@@ -878,355 +905,354 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
     level_shifts = []  # 用于记录持续性变化的水平移位事件
 
     # 应用局部特征
-    if is_local_anomaly:
-        for local_char in attribute_pool["local"]:
-            local_position = local_char["position_start"]
-            # local_amplitude = local_char["amplitude"]
-            # use attribute_pool['seasonal] instead
-            if 'amplitude' in attribute_pool['seasonal'] and attribute_pool['seasonal']['amplitude'] != 0.0:
-                local_amplitude = 0.3 * attribute_pool['seasonal']['amplitude']
-            elif 'amplitude' in attribute_pool['trend'] and attribute_pool['trend']['amplitude'] != 0.0:
-                local_amplitude = 0.3 * attribute_pool['trend']['amplitude']
-            else:
-                local_amplitude = local_char["amplitude"]
+    for local_char in attribute_pool["local"]:
+        local_position = local_char["position_start"]
+        # local_amplitude = local_char["amplitude"]
+        # use attribute_pool['seasonal] instead
+        if 'amplitude' in attribute_pool['seasonal'] and attribute_pool['seasonal']['amplitude'] != 0.0:
+            local_amplitude = 0.3 * attribute_pool['seasonal']['amplitude']
+        elif 'amplitude' in attribute_pool['trend'] and attribute_pool['trend']['amplitude'] != 0.0:
+            local_amplitude = 0.3 * attribute_pool['trend']['amplitude']
+        else:
+            local_amplitude = local_char["amplitude"]
 
-            # adjust local_amplitude for no periodicity and no trend
-            if attribute_pool['seasonal']['type'] == "no periodic fluctuation" and attribute_pool['trend']['type'] == "keep steady":
-                if attribute_pool['noise']['type'] =="almost no noise":
-                    local_amplitude /= 5
-                elif attribute_pool['noise']['type'] == "low noise":
-                    local_amplitude /= 2.5
-                elif attribute_pool['noise']['type'] == "moderate noise":
-                    local_amplitude /= 1.2
-            
-            if is_multi:
-                local_amplitude *= 2
+        # adjust local_amplitude for no periodicity and no trend
+        if attribute_pool['seasonal']['type'] == "no periodic fluctuation" and attribute_pool['trend']['type'] == "keep steady":
+            if attribute_pool['noise']['type'] =="almost no noise":
+                local_amplitude /= 5
+            elif attribute_pool['noise']['type'] == "low noise":
+                local_amplitude /= 2.5
+            elif attribute_pool['noise']['type'] == "moderate noise":
+                local_amplitude /= 1.2
+        
+        if is_multi:
+            local_amplitude *= 2
 
-            local_amplitude = np.abs(random.normalvariate(local_amplitude, local_amplitude / 3))
-            if local_position is None:
-                while True:
-                    local_position = random.randint(1, int(seq_len * 0.8))
-                    if all([abs(local_position - i['position_start']) > seq_len / 8 for i in attribute_pool['local'] if i['position_start'] is not None]):
-                        local_char['position_start'] = local_position
-                        break
+        local_amplitude = np.abs(random.normalvariate(local_amplitude, local_amplitude / 3))
+        if local_position is None:
+            while True:
+                local_position = random.randint(1, int(seq_len * 0.8))
+                if all([abs(local_position - i['position_start']) > seq_len / 8 for i in attribute_pool['local'] if i['position_start'] is not None]):
+                    local_char['position_start'] = local_position
+                    break
 
-            # 处理 "shake" 类型（非持续性）
-            if local_char["type"] == "shake":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                peak_start = local_position
-                peak_length = random.randint(6, int(seq_len * 0.15))
-                func = random.choice([
-                    lambda x: np.random.uniform(-1, 1, peak_length) * local_amplitude / 2,
-                    lambda x: np.sin(x[peak_start:peak_start + peak_length] * 5.0) * local_amplitude / 2
-                ])
-                y_abnormal[peak_start:peak_start + peak_length] += func(x)
-                local_char["detail"] = f"A local shake anomaly, with rapid fluctuations of amplitude around {local_amplitude:.2f}"
-                local_char['position_end'] = peak_start + peak_length
+        # 处理 "shake" 类型（非持续性）
+        if local_char["type"] == "shake":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            peak_start = local_position
+            peak_length = random.randint(6, int(seq_len * 0.15))
+            func = random.choice([
+                lambda x: np.random.uniform(-1, 1, peak_length) * local_amplitude / 2,
+                lambda x: np.sin(x[peak_start:peak_start + peak_length] * 5.0) * local_amplitude / 2
+            ])
+            y_abnormal[peak_start:peak_start + peak_length] += func(x)
+            local_char["detail"] = f"A local shake anomaly, with rapid fluctuations of amplitude around {local_amplitude:.2f}"
+            local_char['position_end'] = peak_start + peak_length
 
-            # 处理 "upward spike" 类型（非持续性）
-            elif local_char["type"] == "upward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                local_amplitude *= 1.8
-                peak_start = local_position
-                spike = generate_spike(local_amplitude)
+        # 处理 "upward spike" 类型（非持续性）
+        elif local_char["type"] == "upward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            local_amplitude *= 1.8
+            peak_start = local_position
+            spike = generate_spike(local_amplitude)
+            peak_length = len(spike)
+            y_abnormal[peak_start:peak_start + peak_length] += spike
+            local_char["position_end"] = peak_start + peak_length
+            local_char["detail"] = f"A local upward spike anomaly, with a sharp rise to amplitude {local_amplitude:.2f}"
+
+        # 处理 "downward spike" 类型（非持续性）
+        elif local_char["type"] == "downward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            local_amplitude *= 1.8
+            peak_start = local_position
+            spike = generate_spike(-local_amplitude)
+            peak_length = len(spike)
+            y_abnormal[peak_start:peak_start + peak_length] += spike
+            local_char["position_end"] = peak_start + peak_length
+            local_char["detail"] = f"A local downward spike anomaly, with a sharp drop to amplitude {local_amplitude:.2f}"
+
+        # 处理 "continuous upward spike" 类型（非持续性）
+        elif local_char["type"] == "continuous upward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            local_amplitude *= 1.5
+            peak_region_start = local_position
+            num_peaks = random.randint(2, 5)
+            peaks = []
+            all_amplitudes = []
+            for _ in range(num_peaks):
+                peak_start = random.randint(peak_region_start + 0, peak_region_start + 5)
+                cur_amplitude = random.uniform(local_amplitude * 0.6, local_amplitude * 1.5)
+                all_amplitudes.append(cur_amplitude)
+                peaks.append(f"point {peak_start}")
+                spike = generate_spike(cur_amplitude)
                 peak_length = len(spike)
                 y_abnormal[peak_start:peak_start + peak_length] += spike
-                local_char["position_end"] = peak_start + peak_length
-                local_char["detail"] = f"A local upward spike anomaly, with a sharp rise to amplitude {local_amplitude:.2f}"
+                peak_region_start = peak_start + peak_length
+            local_char["position_end"] = peak_start + peak_length
+            local_amplitude = float(np.mean(all_amplitudes))
+            local_char["detail"] = f"A local continuous upward spike anomaly, featuring {num_peaks} consecutive spikes with amplitudes from {min(all_amplitudes):.2f} to {max(all_amplitudes):.2f}"
 
-            # 处理 "downward spike" 类型（非持续性）
-            elif local_char["type"] == "downward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                local_amplitude *= 1.8
-                peak_start = local_position
-                spike = generate_spike(-local_amplitude)
+        # 处理 "continuous downward spike" 类型（非持续性）
+        elif local_char["type"] == "continuous downward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            local_amplitude *= 1.5
+            peak_region_start = local_position
+            num_peaks = random.randint(2, 5)
+            peaks = []
+            all_amplitudes = []
+            for _ in range(num_peaks):
+                peak_start = random.randint(peak_region_start + 0, peak_region_start + 5)
+                cur_amplitude = random.uniform(local_amplitude * 0.6, local_amplitude * 1.5)
+                all_amplitudes.append(cur_amplitude)
+                peaks.append(f"point {peak_start}")
+                spike = generate_spike(-cur_amplitude)
                 peak_length = len(spike)
                 y_abnormal[peak_start:peak_start + peak_length] += spike
-                local_char["position_end"] = peak_start + peak_length
-                local_char["detail"] = f"A local downward spike anomaly, with a sharp drop to amplitude {local_amplitude:.2f}"
+                peak_region_start = peak_start + peak_length
+            local_char["position_end"] = peak_start + peak_length
+            local_amplitude = float(np.mean(all_amplitudes))
+            local_char["detail"] = f"A local continuous downward spike anomaly, featuring {num_peaks} consecutive spikes with amplitudes from {min(all_amplitudes):.2f} to {max(all_amplitudes):.2f}"
 
-            # 处理 "continuous upward spike" 类型（非持续性）
-            elif local_char["type"] == "continuous upward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                local_amplitude *= 1.5
-                peak_region_start = local_position
-                num_peaks = random.randint(2, 5)
-                peaks = []
-                all_amplitudes = []
-                for _ in range(num_peaks):
-                    peak_start = random.randint(peak_region_start + 0, peak_region_start + 5)
-                    cur_amplitude = random.uniform(local_amplitude * 0.6, local_amplitude * 1.5)
-                    all_amplitudes.append(cur_amplitude)
-                    peaks.append(f"point {peak_start}")
-                    spike = generate_spike(cur_amplitude)
-                    peak_length = len(spike)
-                    y_abnormal[peak_start:peak_start + peak_length] += spike
-                    peak_region_start = peak_start + peak_length
-                local_char["position_end"] = peak_start + peak_length
-                local_amplitude = float(np.mean(all_amplitudes))
-                local_char["detail"] = f"A local continuous upward spike anomaly, featuring {num_peaks} consecutive spikes with amplitudes from {min(all_amplitudes):.2f} to {max(all_amplitudes):.2f}"
+        # 处理 "upward convex" 类型（非持续性）
+        elif local_char["type"] == "upward convex":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            convex_start = local_position
+            start_length, end_length = random.randint(1, 5), random.randint(1, 5)
+            # may exceed the sequence length
+            convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.2))
+            y_abnormal[convex_start:convex_start + start_length] += generate_ts_change(start_length, local_amplitude)
+            y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += local_amplitude
+            # may discrete
+            y_abnormal[convex_start + start_length + convex_length:convex_start + start_length + convex_length + end_length] += generate_ts_change(end_length, -local_amplitude) + local_amplitude
+            local_char["position_end"] = convex_start + start_length + convex_length + end_length
+            if random.random() > 0.7:
+                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.sin((0.8 + np.abs(random.normalvariate(0.0, 2.0))) * x)[convex_start + start_length:convex_start + start_length + convex_length]
+            if random.random() > 0.7:
+                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.random.uniform(-1.0, 1.0, convex_length) * np.random.uniform(0.1, 0.5) * local_amplitude
+            local_char["detail"] = f"A local upward convex anomaly, with a convex shape reaching height {local_amplitude:.2f}"
 
-            # 处理 "continuous downward spike" 类型（非持续性）
-            elif local_char["type"] == "continuous downward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                local_amplitude *= 1.5
-                peak_region_start = local_position
-                num_peaks = random.randint(2, 5)
-                peaks = []
-                all_amplitudes = []
-                for _ in range(num_peaks):
-                    peak_start = random.randint(peak_region_start + 0, peak_region_start + 5)
-                    cur_amplitude = random.uniform(local_amplitude * 0.6, local_amplitude * 1.5)
-                    all_amplitudes.append(cur_amplitude)
-                    peaks.append(f"point {peak_start}")
-                    spike = generate_spike(-cur_amplitude)
-                    peak_length = len(spike)
-                    y_abnormal[peak_start:peak_start + peak_length] += spike
-                    peak_region_start = peak_start + peak_length
-                local_char["position_end"] = peak_start + peak_length
-                local_amplitude = float(np.mean(all_amplitudes))
-                local_char["detail"] = f"A local continuous downward spike anomaly, featuring {num_peaks} consecutive spikes with amplitudes from {min(all_amplitudes):.2f} to {max(all_amplitudes):.2f}"
+        # 处理 "downward convex" 类型（非持续性）
+        elif local_char["type"] == "downward convex":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            convex_start = local_position
+            start_length, end_length = random.randint(1, 5), random.randint(1, 5)
+            convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.2))
+            y_abnormal[convex_start:convex_start + start_length] += generate_ts_change(start_length, -local_amplitude)
+            y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] -= local_amplitude
+            # may discrete
+            y_abnormal[convex_start + start_length + convex_length:convex_start + start_length + convex_length + end_length] += generate_ts_change(end_length, local_amplitude) - local_amplitude
+            local_char["position_end"] = convex_start + start_length + convex_length + end_length
+            if random.random() > 0.7:
+                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.sin((0.8 + np.abs(random.normalvariate(0.0, 2.0))) * x)[convex_start + start_length:convex_start + start_length + convex_length]
+            if random.random() > 0.7:
+                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.random.uniform(-1.0, 1.0, convex_length) * np.random.uniform(0.1, 0.5) * local_amplitude
+            local_char["detail"] = f"A local downward convex anomaly, with a convex shape reaching depth {local_amplitude:.2f}"
 
-            # 处理 "upward convex" 类型（非持续性）
-            elif local_char["type"] == "upward convex":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                convex_start = local_position
-                start_length, end_length = random.randint(1, 5), random.randint(1, 5)
-                # may exceed the sequence length
-                convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.2))
-                y_abnormal[convex_start:convex_start + start_length] += generate_ts_change(start_length, local_amplitude)
-                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += local_amplitude
-                # may discrete
-                y_abnormal[convex_start + start_length + convex_length:convex_start + start_length + convex_length + end_length] += generate_ts_change(end_length, -local_amplitude) + local_amplitude
-                local_char["position_end"] = convex_start + start_length + convex_length + end_length
-                if random.random() > 0.7:
-                    y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.sin((0.8 + np.abs(random.normalvariate(0.0, 2.0))) * x)[convex_start + start_length:convex_start + start_length + convex_length]
-                if random.random() > 0.7:
-                    y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.random.uniform(-1.0, 1.0, convex_length) * np.random.uniform(0.1, 0.5) * local_amplitude
-                local_char["detail"] = f"A local upward convex anomaly, with a convex shape reaching height {local_amplitude:.2f}"
+        # 处理 "sudden increase" 类型（持续性）
+        elif local_char["type"] == "sudden increase":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            drop_length = random.randint(1, 10)
+            y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, local_amplitude)
+            y_abnormal[local_position + drop_length:] += local_amplitude
+            position_end = local_position + drop_length
+            shift = local_amplitude
+            if random.random() < 0.5:
+                recover_length = random.randint(1, 10)
+                recover_amplitude = random.uniform(0, local_amplitude / 3)
+                y_abnormal[local_position + drop_length:local_position + drop_length + recover_length] += generate_ts_change(recover_length, -recover_amplitude)
+                y_abnormal[local_position + drop_length + recover_length:] -= recover_amplitude
+                position_end = local_position + drop_length + recover_length
+                shift = local_amplitude - recover_amplitude
+            local_char["position_end"] = position_end
+            local_char["detail"] = f"A local sudden increase anomaly, with a sharp rise of {local_amplitude:.2f}"
+            if 'recover_amplitude' in locals():
+                local_char["detail"] += f", followed by a partial decrease of {recover_amplitude:.2f}"
+            level_shifts.append((position_end, shift))
 
-            # 处理 "downward convex" 类型（非持续性）
-            elif local_char["type"] == "downward convex":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                convex_start = local_position
-                start_length, end_length = random.randint(1, 5), random.randint(1, 5)
-                convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.2))
-                y_abnormal[convex_start:convex_start + start_length] += generate_ts_change(start_length, -local_amplitude)
-                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] -= local_amplitude
-                # may discrete
-                y_abnormal[convex_start + start_length + convex_length:convex_start + start_length + convex_length + end_length] += generate_ts_change(end_length, local_amplitude) - local_amplitude
-                local_char["position_end"] = convex_start + start_length + convex_length + end_length
-                if random.random() > 0.7:
-                    y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.sin((0.8 + np.abs(random.normalvariate(0.0, 2.0))) * x)[convex_start + start_length:convex_start + start_length + convex_length]
-                if random.random() > 0.7:
-                    y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.random.uniform(-1.0, 1.0, convex_length) * np.random.uniform(0.1, 0.5) * local_amplitude
-                local_char["detail"] = f"A local downward convex anomaly, with a convex shape reaching depth {local_amplitude:.2f}"
+        # 处理 "sudden decrease" 类型（持续性）
+        elif local_char["type"] == "sudden decrease":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            drop_length = random.randint(1, 10)
+            y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
+            y_abnormal[local_position + drop_length:] += -local_amplitude
+            position_end = local_position + drop_length
+            shift = -local_amplitude
+            if random.random() < 0.5:
+                recover_length = random.randint(1, 10)
+                recover_amplitude = random.uniform(0, local_amplitude / 3)
+                y_abnormal[local_position + drop_length:local_position + drop_length + recover_length] += generate_ts_change(recover_length, recover_amplitude)
+                y_abnormal[local_position + drop_length + recover_length:] += recover_amplitude
+                position_end = local_position + drop_length + recover_length
+                shift = -local_amplitude + recover_amplitude
+            local_char["position_end"] = position_end
+            local_char["detail"] = f"A local sudden decrease anomaly, with a sharp drop of {local_amplitude:.2f}"
+            if 'recover_amplitude' in locals():
+                local_char["detail"] += f", followed by a partial increase of {recover_amplitude:.2f}"
+            level_shifts.append((position_end, shift))
 
-            # 处理 "sudden increase" 类型（持续性）
-            elif local_char["type"] == "sudden increase":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                drop_length = random.randint(1, 10)
-                y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, local_amplitude)
-                y_abnormal[local_position + drop_length:] += local_amplitude
-                position_end = local_position + drop_length
-                shift = local_amplitude
-                if random.random() < 0.5:
-                    recover_length = random.randint(1, 10)
-                    recover_amplitude = random.uniform(0, local_amplitude / 3)
-                    y_abnormal[local_position + drop_length:local_position + drop_length + recover_length] += generate_ts_change(recover_length, -recover_amplitude)
-                    y_abnormal[local_position + drop_length + recover_length:] -= recover_amplitude
-                    position_end = local_position + drop_length + recover_length
-                    shift = local_amplitude - recover_amplitude
-                local_char["position_end"] = position_end
-                local_char["detail"] = f"A local sudden increase anomaly, with a sharp rise of {local_amplitude:.2f}"
-                if 'recover_amplitude' in locals():
-                    local_char["detail"] += f", followed by a partial decrease of {recover_amplitude:.2f}"
-                level_shifts.append((position_end, shift))
+        # 处理 "rapid rise followed by slow decline" 类型（非持续性）
+        elif local_char["type"] == "rapid rise followed by slow decline":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            rise_length = random.randint(1, 5)
+            fall_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
+            y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
+            y_abnormal[local_position + rise_length:local_position + rise_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
+            local_char["position_end"] = local_position + rise_length + fall_length
+            local_char["detail"] = f"A local rapid rise followed by slow decline anomaly, with a rise amplitude of {local_amplitude:.2f}"
 
-            # 处理 "sudden decrease" 类型（持续性）
-            elif local_char["type"] == "sudden decrease":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                drop_length = random.randint(1, 10)
-                y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
-                y_abnormal[local_position + drop_length:] += -local_amplitude
-                position_end = local_position + drop_length
-                shift = -local_amplitude
-                if random.random() < 0.5:
-                    recover_length = random.randint(1, 10)
-                    recover_amplitude = random.uniform(0, local_amplitude / 3)
-                    y_abnormal[local_position + drop_length:local_position + drop_length + recover_length] += generate_ts_change(recover_length, recover_amplitude)
-                    y_abnormal[local_position + drop_length + recover_length:] += recover_amplitude
-                    position_end = local_position + drop_length + recover_length
-                    shift = -local_amplitude + recover_amplitude
-                local_char["position_end"] = position_end
-                local_char["detail"] = f"A local sudden decrease anomaly, with a sharp drop of {local_amplitude:.2f}"
-                if 'recover_amplitude' in locals():
-                    local_char["detail"] += f", followed by a partial increase of {recover_amplitude:.2f}"
-                level_shifts.append((position_end, shift))
+        # 处理 "slow rise followed by rapid decline" 类型（非持续性）
+        elif local_char["type"] == "slow rise followed by rapid decline":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            rise_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
+            fall_length = random.randint(1, 5)
+            y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
+            y_abnormal[local_position + rise_length:local_position + rise_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
+            local_char["position_end"] = local_position + rise_length + fall_length
+            local_char["detail"] = f"A local slow rise followed by rapid decline anomaly, with a rise amplitude of {local_amplitude:.2f}"
 
-            # 处理 "rapid rise followed by slow decline" 类型（非持续性）
-            elif local_char["type"] == "rapid rise followed by slow decline":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                rise_length = random.randint(1, 5)
-                fall_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
-                y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
-                y_abnormal[local_position + rise_length:local_position + rise_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
-                local_char["position_end"] = local_position + rise_length + fall_length
-                local_char["detail"] = f"A local rapid rise followed by slow decline anomaly, with a rise amplitude of {local_amplitude:.2f}"
+        # 处理 "rapid decline followed by slow rise" 类型（非持续性）
+        elif local_char["type"] == "rapid decline followed by slow rise":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            drop_length = random.randint(1, 5)
+            rise_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
+            y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
+            y_abnormal[local_position + drop_length:local_position + drop_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
+            local_char["position_end"] = local_position + drop_length + rise_length
+            local_char["detail"] = f"A local rapid decline followed by slow rise anomaly, with a decline amplitude of {local_amplitude:.2f}"
 
-            # 处理 "slow rise followed by rapid decline" 类型（非持续性）
-            elif local_char["type"] == "slow rise followed by rapid decline":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                rise_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
-                fall_length = random.randint(1, 5)
-                y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
-                y_abnormal[local_position + rise_length:local_position + rise_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
-                local_char["position_end"] = local_position + rise_length + fall_length
-                local_char["detail"] = f"A local slow rise followed by rapid decline anomaly, with a rise amplitude of {local_amplitude:.2f}"
+        # 处理 "slow decline followed by rapid rise" 类型（非持续性）
+        elif local_char["type"] == "slow decline followed by rapid rise":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            drop_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
+            rise_length = random.randint(1, 5)
+            y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
+            y_abnormal[local_position + drop_length:local_position + drop_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
+            local_char["position_end"] = local_position + drop_length + rise_length
+            local_char["detail"] = f"A local slow decline followed by rapid rise anomaly, with a decline amplitude of {local_amplitude:.2f}"
 
-            # 处理 "rapid decline followed by slow rise" 类型（非持续性）
-            elif local_char["type"] == "rapid decline followed by slow rise":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                drop_length = random.randint(1, 5)
-                rise_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
-                y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
-                y_abnormal[local_position + drop_length:local_position + drop_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
-                local_char["position_end"] = local_position + drop_length + rise_length
-                local_char["detail"] = f"A local rapid decline followed by slow rise anomaly, with a decline amplitude of {local_amplitude:.2f}"
+        # 处理 "decrease after upward spike" 类型（持续性）
+        elif local_char["type"] == "decrease after upward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
+            peak_start = local_position
+            spike = generate_spike(local_amplitude)
+            peak_length = len(spike)
+            fall_length = random.randint(2, int(seq_len * 0.05))
+            y_abnormal[peak_start:peak_start + peak_length] += spike
+            y_abnormal[peak_start + peak_length:peak_start + peak_length + fall_length] += generate_ts_change(fall_length, -fall_amplitude)
+            y_abnormal[peak_start + peak_length + fall_length:] -= fall_amplitude
+            local_char["position_end"] = peak_start + peak_length + fall_length
+            local_char["detail"] = f"A local upward spike followed by decrease anomaly, with spike amplitude {local_amplitude:.2f} and subsequent decrease {fall_amplitude:.2f}"
+            level_shifts.append((peak_start + peak_length + fall_length, -fall_amplitude))
 
-            # 处理 "slow decline followed by rapid rise" 类型（非持续性）
-            elif local_char["type"] == "slow decline followed by rapid rise":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-                drop_length = random.randint(int(seq_len * 0.05), int(seq_len * 0.15))
-                rise_length = random.randint(1, 5)
-                y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
-                y_abnormal[local_position + drop_length:local_position + drop_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
-                local_char["position_end"] = local_position + drop_length + rise_length
-                local_char["detail"] = f"A local slow decline followed by rapid rise anomaly, with a decline amplitude of {local_amplitude:.2f}"
+        # 处理 "increase after downward spike" 类型（持续性）
+        elif local_char["type"] == "increase after downward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
+            peak_start = local_position
+            spike = generate_spike(-local_amplitude)
+            peak_length = len(spike)
+            rise_length = random.randint(2, int(seq_len * 0.05))
+            y_abnormal[peak_start:peak_start + peak_length] += spike
+            y_abnormal[peak_start + peak_length:peak_start + peak_length + rise_length] += generate_ts_change(rise_length, fall_amplitude)
+            y_abnormal[peak_start + peak_length + rise_length:] += fall_amplitude
+            local_char["position_end"] = peak_start + peak_length + rise_length
+            local_char["detail"] = f"A local downward spike followed by increase anomaly, with spike amplitude {local_amplitude:.2f} and subsequent increase {fall_amplitude:.2f}"
+            level_shifts.append((peak_start + peak_length + rise_length, fall_amplitude))
 
-            # 处理 "decrease after upward spike" 类型（持续性）
-            elif local_char["type"] == "decrease after upward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
-                peak_start = local_position
-                spike = generate_spike(local_amplitude)
-                peak_length = len(spike)
-                fall_length = random.randint(2, int(seq_len * 0.05))
-                y_abnormal[peak_start:peak_start + peak_length] += spike
-                y_abnormal[peak_start + peak_length:peak_start + peak_length + fall_length] += generate_ts_change(fall_length, -fall_amplitude)
-                y_abnormal[peak_start + peak_length + fall_length:] -= fall_amplitude
-                local_char["position_end"] = peak_start + peak_length + fall_length
-                local_char["detail"] = f"A local upward spike followed by decrease anomaly, with spike amplitude {local_amplitude:.2f} and subsequent decrease {fall_amplitude:.2f}"
-                level_shifts.append((peak_start + peak_length + fall_length, -fall_amplitude))
+        # 处理 "increase after upward spike" 类型（持续性）
+        elif local_char["type"] == "increase after upward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
+            peak_start = local_position
+            spike = generate_spike(local_amplitude)
+            peak_length = len(spike)
+            fall_length = random.randint(2, int(seq_len * 0.05))
+            y_abnormal[peak_start:peak_start + peak_length] += spike
+            y_abnormal[peak_start + peak_length:peak_start + peak_length + fall_length] += generate_ts_change(fall_length, fall_amplitude)
+            y_abnormal[peak_start + peak_length + fall_length:] += fall_amplitude
+            local_char["position_end"] = peak_start + peak_length + fall_length
+            local_char["detail"] = f"A local upward spike followed by increase anomaly, with spike amplitude {local_amplitude:.2f} and subsequent increase {fall_amplitude:.2f}"
+            level_shifts.append((peak_start + peak_length + fall_length, fall_amplitude))
 
-            # 处理 "increase after downward spike" 类型（持续性）
-            elif local_char["type"] == "increase after downward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
-                peak_start = local_position
-                spike = generate_spike(-local_amplitude)
-                peak_length = len(spike)
-                rise_length = random.randint(2, int(seq_len * 0.05))
-                y_abnormal[peak_start:peak_start + peak_length] += spike
-                y_abnormal[peak_start + peak_length:peak_start + peak_length + rise_length] += generate_ts_change(rise_length, fall_amplitude)
-                y_abnormal[peak_start + peak_length + rise_length:] += fall_amplitude
-                local_char["position_end"] = peak_start + peak_length + rise_length
-                local_char["detail"] = f"A local downward spike followed by increase anomaly, with spike amplitude {local_amplitude:.2f} and subsequent increase {fall_amplitude:.2f}"
-                level_shifts.append((peak_start + peak_length + rise_length, fall_amplitude))
+        # 处理 "decrease after downward spike" 类型（持续性）
+        elif local_char["type"] == "decrease after downward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
+            peak_start = local_position
+            spike = generate_spike(-local_amplitude)
+            peak_length = len(spike)
+            rise_length = random.randint(2, int(seq_len * 0.05))
+            y_abnormal[peak_start:peak_start + peak_length] += spike
+            y_abnormal[peak_start + peak_length:peak_start + peak_length + rise_length] += generate_ts_change(rise_length, -fall_amplitude)
+            y_abnormal[peak_start + peak_length + rise_length:] -= fall_amplitude
+            local_char["position_end"] = peak_start + peak_length + rise_length
+            local_char["detail"] = f"A local downward spike followed by decrease anomaly, with spike amplitude {local_amplitude:.2f} and subsequent decrease {fall_amplitude:.2f}"
+            level_shifts.append((peak_start + peak_length + rise_length, -fall_amplitude))
 
-            # 处理 "increase after upward spike" 类型（持续性）
-            elif local_char["type"] == "increase after upward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
-                peak_start = local_position
-                spike = generate_spike(local_amplitude)
-                peak_length = len(spike)
-                fall_length = random.randint(2, int(seq_len * 0.05))
-                y_abnormal[peak_start:peak_start + peak_length] += spike
-                y_abnormal[peak_start + peak_length:peak_start + peak_length + fall_length] += generate_ts_change(fall_length, fall_amplitude)
-                y_abnormal[peak_start + peak_length + fall_length:] += fall_amplitude
-                local_char["position_end"] = peak_start + peak_length + fall_length
-                local_char["detail"] = f"A local upward spike followed by increase anomaly, with spike amplitude {local_amplitude:.2f} and subsequent increase {fall_amplitude:.2f}"
-                level_shifts.append((peak_start + peak_length + fall_length, fall_amplitude))
+        # 处理 "wide upward spike" 类型（非持续性）
+        elif local_char["type"] == "wide upward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            peak_length = random.randint(1, 4)
+            fall_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
+            y_abnormal[local_position + rise_length:local_position + rise_length + peak_length] += local_amplitude
+            y_abnormal[local_position + rise_length + peak_length:local_position + rise_length + peak_length + fall_length] += generate_ts_change(fall_length, -local_amplitude)
+            local_char["position_end"] = local_position + rise_length + peak_length + fall_length
+            local_char["detail"] = f"A local wide upward spike anomaly, with amplitude {local_amplitude:.2f}"
 
-            # 处理 "decrease after downward spike" 类型（持续性）
-            elif local_char["type"] == "decrease after downward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
-                peak_start = local_position
-                spike = generate_spike(-local_amplitude)
-                peak_length = len(spike)
-                rise_length = random.randint(2, int(seq_len * 0.05))
-                y_abnormal[peak_start:peak_start + peak_length] += spike
-                y_abnormal[peak_start + peak_length:peak_start + peak_length + rise_length] += generate_ts_change(rise_length, -fall_amplitude)
-                y_abnormal[peak_start + peak_length + rise_length:] -= fall_amplitude
-                local_char["position_end"] = peak_start + peak_length + rise_length
-                local_char["detail"] = f"A local downward spike followed by decrease anomaly, with spike amplitude {local_amplitude:.2f} and subsequent decrease {fall_amplitude:.2f}"
-                level_shifts.append((peak_start + peak_length + rise_length, -fall_amplitude))
+        # 处理 "outlier" 类型（单点异常）
+        elif local_char["type"] == "outlier":
+            if local_amplitude is None:
+                local_amplitude = (4.0 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            local_amplitude *= 2.0
+            direction = 1 if random.random() > 0.5 else -1
+            y_abnormal[local_position] += direction * local_amplitude
+            local_char["position_end"] = local_position + 1
+            local_char["detail"] = f"A single point outlier with {'positive' if direction > 0 else 'negative'} amplitude {local_amplitude:.2f}"
 
-            # 处理 "wide upward spike" 类型（非持续性）
-            elif local_char["type"] == "wide upward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
-                peak_length = random.randint(1, 4)
-                fall_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
-                y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
-                y_abnormal[local_position + rise_length:local_position + rise_length + peak_length] += local_amplitude
-                y_abnormal[local_position + rise_length + peak_length:local_position + rise_length + peak_length + fall_length] += generate_ts_change(fall_length, -local_amplitude)
-                local_char["position_end"] = local_position + rise_length + peak_length + fall_length
-                local_char["detail"] = f"A local wide upward spike anomaly, with amplitude {local_amplitude:.2f}"
+        # 处理 "wide downward spike" 类型（非持续性）
+        elif local_char["type"] == "wide downward spike":
+            if local_amplitude is None:
+                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
+            drop_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            peak_length = random.randint(1, 4)
+            rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
+            y_abnormal[local_position + drop_length:local_position + drop_length + peak_length] -= local_amplitude
+            y_abnormal[local_position + drop_length + peak_length:local_position + drop_length + peak_length + rise_length] += generate_ts_change(rise_length, local_amplitude)
+            local_char["position_end"] = local_position + drop_length + peak_length + rise_length
+            local_char["detail"] = f"A local wide downward spike anomaly, with amplitude {local_amplitude:.2f}"
 
-            # 处理 "outlier" 类型（单点异常）
-            elif local_char["type"] == "outlier":
-                if local_amplitude is None:
-                    local_amplitude = (4.0 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                local_amplitude *= 2.0
-                direction = 1 if random.random() > 0.5 else -1
-                y_abnormal[local_position] += direction * local_amplitude
-                local_char["position_end"] = local_position + 1
-                local_char["detail"] = f"A single point outlier with {'positive' if direction > 0 else 'negative'} amplitude {local_amplitude:.2f}"
+        local_char['amplitude'] = local_amplitude
 
-            # 处理 "wide downward spike" 类型（非持续性）
-            elif local_char["type"] == "wide downward spike":
-                if local_amplitude is None:
-                    local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-                drop_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
-                peak_length = random.randint(1, 4)
-                rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
-                y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
-                y_abnormal[local_position + drop_length:local_position + drop_length + peak_length] -= local_amplitude
-                y_abnormal[local_position + drop_length + peak_length:local_position + drop_length + peak_length + rise_length] += generate_ts_change(rise_length, local_amplitude)
-                local_char["position_end"] = local_position + drop_length + peak_length + rise_length
-                local_char["detail"] = f"A local wide downward spike anomaly, with amplitude {local_amplitude:.2f}"
-
-            local_char['amplitude'] = local_amplitude
-
-        if contrast == True:
-            # 应用持续性水平移位到 y_normal
-            for start_position, shift in sorted(level_shifts, key=lambda x: x[0]):
-                if start_position < seq_len:  # 确保不超出序列长度
-                    y_normal[start_position:] += shift
+    if contrast == True:
+        # 应用持续性水平移位到 y_normal
+        for start_position, shift in sorted(level_shifts, key=lambda x: x[0]):
+            if start_position < seq_len:  # 确保不超出序列长度
+                y_normal[start_position:] += shift
 
         # 按位置排序局部特征
-        attribute_pool["local"] = sorted(attribute_pool["local"], key=lambda x: x['position_start'])
+    attribute_pool["local"] = sorted(attribute_pool["local"], key=lambda x: x['position_start'])
 
     return y_normal, y_abnormal
 
@@ -1314,7 +1340,7 @@ def generate_split_points(seq_len: int, num_segments: int) -> list:
     
     return split_points
 
-def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=None, contrast=True, is_multi=False, is_seasonal_anomaly=False, is_local_anomaly=False):
+def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=None, contrast=True, is_multi=False):
     """
     Generate a time series based on the given attribute pool and sequence length.
     Parameters:
@@ -1384,30 +1410,18 @@ def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=Non
         attribute_pool['overall_amplitude'] = overall_amplitude
         attribute_pool['overall_bias'] = overall_bias
 
-    
-
     # Apply Seasonal Feature
-    y_season_normal, y_season_anomaly = generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_anomalies, is_seasonal_anomaly=is_seasonal_anomaly)
+    y_season_normal, y_season_anomaly = generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_anomalies)
     y_normal += y_season_normal
     y_abnormal += y_season_anomaly
 
     # Apply local changes
-    y_local_normal, y_local_anomaly = generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=contrast, is_multi=is_multi, is_local_anomaly=is_local_anomaly)
+    y_local_normal, y_local_anomaly = generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=contrast, is_multi=is_multi)
     y_normal += y_local_normal
     y_abnormal += y_local_anomaly
 
     # Apply trend attribute
     y_normal, y_abnormal = generate_trend(attribute_pool, y_normal, y_abnormal, overall_amplitude, overall_bias, seq_len)
-
-    # Replace detail in local_chars
-    # ???
-    for local_char in attribute_pool["local"]:
-        pattern = re.compile(r'<\|(\d+)\|>')
-
-        def replacer(match):
-            n = int(match.group(1))
-            return f"{y_abnormal[n]:.2f}"
-        # local_char['detail'] = pattern.sub(replacer, local_char['detail'])
 
     # Add noise
     y_noise = generate_noise(attribute_pool, y_abnormal, overall_amplitude, seq_len)

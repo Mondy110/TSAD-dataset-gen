@@ -1,48 +1,56 @@
+"""
+Configuration module for time series generation.
+
+This module defines configuration parameters and attribute sets used for 
+generating synthetic time series data with various patterns and anomalies.
+"""
+
 import os
 
+# ==============================================================================
+# Path Configuration
+# ==============================================================================
+
 DEFAULT_CONFIG_PATH = 'config/synthetic.json'
-ENCODING_METHOD = 'sp'
-SEQ_LEN = None  # Set to none for random seq_len
-TOTAL_CNT = 10
 CONFIG_PATH = os.getenv('CHATTS_CONFIG_PATH', DEFAULT_CONFIG_PATH)
-OUTPUT_DIR = os.getenv('CHATTS_OUTPUT_DIR', '/home2/lijinbo/Projects/AnomalyLlava-Dataset-master/data_generate')
-OUTPUT_DATASET = f'{OUTPUT_DIR}/result/template_qa_{TOTAL_CNT}_{ENCODING_METHOD}.jsonl'
-OUTPUT_LABEL = f'{OUTPUT_DIR}/labels/template_qa_{TOTAL_CNT}_{ENCODING_METHOD}.json'
+
+# ==============================================================================
+# Attribute Set Configuration
+# ==============================================================================
 
 ALL_ATTRIBUTE_SET = {
+    # Overall time series characteristics
     "overall_attribute": {
         "seasonal": {
-            # not randomly yet
-            "no periodic fluctuation": 0.1,  # no seasonal anmalies
-            # "sin periodic fluctuation": 0.3,
-            # "square periodic fluctuation": 0.05,
-            # "triangle periodic fluctuation": 0.05,
-            # "wavelet periodic fluctuation": 0.3,
+            "no periodic fluctuation": 0.1,
+            "sin periodic fluctuation": 0.3,
+            "square periodic fluctuation": 0.05,
+            "triangle periodic fluctuation": 0.05,
+            "wavelet periodic fluctuation": 0.3,
         },
         "trend": {
-            # "decrease": 0.2,
-            # "increase": 0.2,
+            "decrease": 0.2,
+            "increase": 0.2,
             "keep steady": 0.2,
-            # "multiple": 0.3,
-            # "arima": 0.2
+            "multiple": 0.3,
+            "arima": 0.2
         },
         "frequency": {
-            # decided by seasonal[period], randomness comes from period, else no periodicity,
             "high frequency": 0.5,
             "low frequency": 0.5
         },
         "noise": {
-            # "low noise": 0.25,
-            # "moderate noise": 0.25,
-            # "high noise": 0.25,
+            "low noise": 0.25,
+            "moderate noise": 0.25,
+            "high noise": 0.25,
             "almost no noise": 0.25,
         }
     },
     
-    # randomly
+    # Seasonal anomaly types
     "seasonal_anomalies": {
         "common": {
-            "none": 10,  # refers to no anomaly
+            "none": 10,
             "waveform_inversion": 5,
             "amplitude_scaling": 5,
             "noise_injection": 5,
@@ -76,6 +84,7 @@ ALL_ATTRIBUTE_SET = {
         }
     },
 
+    # Local/point anomaly types
     "change": {
         "shake": 4,
         "upward spike": 12,
