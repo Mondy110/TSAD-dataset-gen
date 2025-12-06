@@ -28,9 +28,9 @@ logger = logging.getLogger(__name__)
 # Constants and Configuration
 # ==============================================================================
 
-DEFAULT_SEQ_LEN_MIN = 100
+DEFAULT_SEQ_LEN_MIN = 1000
 DEFAULT_SEQ_LEN_MAX = 10000
-GEOMETRIC_DISTRIBUTION_P = 0.0004
+GEOMETRIC_DISTRIBUTION_P = 0.00025
 
 DEFAULT_NUM_SAMPLES = 1000
 DEFAULT_ANOMALY_RATIO = 0.5
