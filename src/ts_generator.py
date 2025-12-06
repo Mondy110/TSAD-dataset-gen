@@ -888,6 +888,65 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
         attribute_pool["seasonal"]['detail'] = f"No periodic fluctuations observed, showing {attribute_pool['seasonal']['type']}."
     return y_normal, y_abnormal
 
+def get_max_anomaly_length(anomaly_type: str, seq_len: int) -> int:
+    """
+    根据异常类型返回该类型的最大可能长度。
+    
+    Parameters:
+    -----------
+    anomaly_type : str
+        异常类型名称
+    seq_len : int
+        序列总长度
+    
+    Returns:
+    --------
+    int
+        该异常类型的最大可能长度
+    """
+    # 基于代码中各异常类型的实际长度计算
+    length_config = {
+        # 单点/短尖峰类 (长度固定或很短)
+        "outlier": 1,
+        "upward spike": 8,  # rise(3) + fall(3) + peak(2) 最大
+        "downward spike": 8,
+        
+        # 连续尖峰类 (多个尖峰叠加)
+        "continuous upward spike": 5 * 8 + 5 * 5,  # 5个尖峰 + 间隔
+        "continuous downward spike": 5 * 8 + 5 * 5,
+        
+        # 宽尖峰类 (基于 seq_len 的比例)
+        "wide upward spike": int(seq_len * 0.08) * 2 + 4,  # rise + fall + peak
+        "wide downward spike": int(seq_len * 0.08) * 2 + 4,
+        
+        # 凸起类 (最长)
+        "upward convex": int(seq_len * 0.2) + 10,  # convex_length + start/end
+        "downward convex": int(seq_len * 0.2) + 10,
+        
+        # 震荡类
+        "shake": int(seq_len * 0.15),
+        
+        # 持续性变化类 (影响到序列末尾，但异常区间本身较短)
+        "sudden increase": 20,  # drop_length + recover_length
+        "sudden decrease": 20,
+        
+        # 组合变化类
+        "rapid rise followed by slow decline": int(seq_len * 0.15) + 5,
+        "slow rise followed by rapid decline": int(seq_len * 0.15) + 5,
+        "rapid decline followed by slow rise": int(seq_len * 0.15) + 5,
+        "slow decline followed by rapid rise": int(seq_len * 0.15) + 5,
+        
+        # 尖峰后变化类
+        "decrease after upward spike": 8 + int(seq_len * 0.05),
+        "increase after downward spike": 8 + int(seq_len * 0.05),
+        "increase after upward spike": 8 + int(seq_len * 0.05),
+        "decrease after downward spike": 8 + int(seq_len * 0.05),
+    }
+    
+    # 默认保守估计
+    return length_config.get(anomaly_type, int(seq_len * 0.2))
+
+
 def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=True, is_multi=False):
     """
     Generate a time series with local characteristics based on the given attribute pool.
@@ -930,8 +989,12 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
 
         local_amplitude = np.abs(random.normalvariate(local_amplitude, local_amplitude / 3))
         if local_position is None:
+            # 动态计算位置上限，根据异常类型的最大长度确定
+            max_anomaly_len = get_max_anomaly_length(local_char["type"], seq_len)
+            position_upper_bound = max(1, seq_len - max_anomaly_len)
+            
             while True:
-                local_position = random.randint(1, int(seq_len * 0.8))
+                local_position = random.randint(1, position_upper_bound)
                 if all([abs(local_position - i['position_start']) > seq_len / 8 for i in attribute_pool['local'] if i['position_start'] is not None]):
                     local_char['position_start'] = local_position
                     break
@@ -1386,11 +1449,27 @@ def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=Non
 
     period = seq_len
     if "frequency" in attribute_pool:
-        if period not in attribute_pool["frequency"]:
-            if attribute_pool["frequency"]['type'] == "high frequency":
-                period = random.uniform(20.0, 30.0)
-            elif attribute_pool["frequency"]['type'] == "low frequency":
-                period = random.uniform(30.0, 80.0)
+        # Respect explicitly provided period if present
+        if "period" in attribute_pool["frequency"]:
+            period = attribute_pool["frequency"]["period"]
+        else:
+            freq_type = attribute_pool["frequency"]['type']
+            if freq_type == "high frequency":
+                period = random.uniform(10.0, 30.0)
+            elif freq_type == "moderate frequency":
+                period = random.uniform(30.0, 100.0)
+            elif freq_type == "low frequency":
+                # Uniformly pick number of cycles in [4,20], derive period, clamp to [100, 1500]
+                num_cycles = random.uniform(4.0, 20.0)
+                period = seq_len / num_cycles
+                if period < 100.0:
+                    period = 100.0
+                elif period > 1500.0:
+                    period = 1500.0
+            elif freq_type == "no periodicity":
+                pass
+            else:
+                period = random.uniform(30.0, 100.0)
 
         if attribute_pool["frequency"]['type'] == "no periodicity":
             attribute_pool["frequency"]['period'] = 0.0

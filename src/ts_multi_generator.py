@@ -364,7 +364,8 @@ def generate_attributes_from_set(
     enable_multiple_trend: bool = True,
     amplitude_range: Tuple[float, float] = (0.1, 10.0),
     period_range: Tuple[float, float] = (10.0, 100.0),
-    start_range: Tuple[float, float] = (-5.0, 5.0)
+    start_range: Tuple[float, float] = (-5.0, 5.0),
+    seq_len: Optional[int] = None
 ) -> dict:
     """
     Generate time series attributes directly from ALL_ATTRIBUTE_SET.
@@ -386,6 +387,8 @@ def generate_attributes_from_set(
         Range for period values (min, max).
     start_range : tuple of float, default=(-5.0, 5.0)
         Range for start values (min, max).
+    seq_len : int, optional
+        Length of the time series. Used for calculating low frequency periods.
     
     Returns
     -------
@@ -458,11 +461,34 @@ def generate_attributes_from_set(
     
     # Generate frequency attributes
     if 'no periodic fluctuation' not in description["seasonal"]['type']:
-        period = random.uniform(period_range[0], period_range[1])
-        if period < 30.0:
-            description["frequency"] = {'type': 'high frequency', 'period': round(period, 1)}
+        freq_options = ALL_ATTRIBUTE_SET['overall_attribute']['frequency']
+        freq_types = list(freq_options.keys())
+        freq_weights = list(freq_options.values())
+        freq_type = np.random.choice(freq_types, p=np.array(freq_weights) / sum(freq_weights))
+
+        if freq_type == 'high frequency':
+            period = random.uniform(10.0, 30.0)
+        elif freq_type == 'moderate frequency':
+            period = random.uniform(30.0, 100.0)
+        elif freq_type == 'low frequency':
+            if seq_len is not None:
+                num_periods = random.uniform(4, 20)
+                raw_period = seq_len / num_periods
+                if 100 <= raw_period <= 1500:
+                    period = raw_period
+                else:
+                    if raw_period < 100:
+                        period = 100.0
+                    else:
+                        period = 1500.0
+            else:
+                # Fallback if seq_len is missing
+                period = random.uniform(100.0, 1500.0)
         else:
-            description["frequency"] = {'type': 'low frequency', 'period': round(period, 1)}
+            # Fallback for unknown types
+            period = random.uniform(period_range[0], period_range[1])
+
+        description["frequency"] = {'type': freq_type, 'period': round(period, 1)}
     else:
         description["frequency"] = {'type': 'no periodicity'}
     
@@ -547,7 +573,8 @@ def generate_univariate_timeseries(
         if use_attribute_set:
             attribute_pool = generate_attributes_from_set(
                 change_positions=change_positions,
-                num_seasonal_anomalies=num_seasonal_anomalies
+                num_seasonal_anomalies=num_seasonal_anomalies,
+                seq_len=seq_len
             )
         else:
             if metric is None:

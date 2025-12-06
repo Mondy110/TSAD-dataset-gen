@@ -36,8 +36,9 @@ ALL_ATTRIBUTE_SET = {
             "arima": 0.2
         },
         "frequency": {
-            "high frequency": 0.5,
-            "low frequency": 0.5
+            "high frequency": 0.3,
+            "moderate frequency": 0.3,
+            "low frequency": 0.4
         },
         "noise": {
             "low noise": 0.25,
