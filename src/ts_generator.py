@@ -1452,10 +1452,24 @@ def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=Non
         # Respect explicitly provided period if present
         if "period" in attribute_pool["frequency"]:
             period = attribute_pool["frequency"]["period"]
-        elif attribute_pool["frequency"]['type'] == "high frequency":
-            period = random.uniform(20.0, 30.0)
-        elif attribute_pool["frequency"]['type'] == "low frequency":
-            period = random.uniform(30.0, 80.0)
+        else:
+            freq_type = attribute_pool["frequency"]['type']
+            if freq_type == "high frequency":
+                period = random.uniform(10.0, 30.0)
+            elif freq_type == "moderate frequency":
+                period = random.uniform(30.0, 100.0)
+            elif freq_type == "low frequency":
+                # Uniformly pick number of cycles in [4,20], derive period, clamp to [100, 1500]
+                num_cycles = random.uniform(4.0, 20.0)
+                period = seq_len / num_cycles
+                if period < 100.0:
+                    period = 100.0
+                elif period > 1500.0:
+                    period = 1500.0
+            elif freq_type == "no periodicity":
+                pass
+            else:
+                period = random.uniform(30.0, 100.0)
 
         if attribute_pool["frequency"]['type'] == "no periodicity":
             attribute_pool["frequency"]['period'] = 0.0
