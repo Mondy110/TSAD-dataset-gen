@@ -6,3 +6,4 @@ data_generate
 test_multi.py
 test.py
 .github/
+generate_univariate_csv.py
