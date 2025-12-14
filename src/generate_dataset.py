@@ -13,6 +13,8 @@ import random
 import logging
 from tqdm import tqdm
 from typing import Optional, List, Dict
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import multiprocessing as mp
 
 # ==============================================================================
 # Logging Configuration
@@ -34,6 +36,7 @@ GEOMETRIC_DISTRIBUTION_P = 0.00025
 
 DEFAULT_NUM_SAMPLES = 1000
 DEFAULT_ANOMALY_RATIO = 0.5
+DEFAULT_NUM_WORKERS = 20  # None means use CPU count
 
 
 def random_seq_len(low: int = DEFAULT_SEQ_LEN_MIN, high: int = DEFAULT_SEQ_LEN_MAX) -> int:
@@ -224,6 +227,45 @@ def _generate_multivariate_sample(
         return None
 
 
+def _generate_single_sample_worker(args):
+    """
+    Worker function for multiprocessing to generate a single sample.
+    This function is called in separate processes.
+    
+    Parameters
+    ----------
+    args : tuple
+        Tuple containing all parameters needed to generate a sample:
+        (seq_len, is_multivariate, num_features, anomaly_sample_ratio, 
+         activate_function, metrics, use_attribute_set, seed)
+    
+    Returns
+    -------
+    dict or None
+        Sample dictionary if successful, None otherwise.
+    """
+    (seq_len, is_multivariate, num_features, anomaly_sample_ratio, 
+     activate_function, metrics, use_attribute_set, seed) = args
+    
+    # Set random seed for this worker to ensure reproducibility
+    if seed is not None:
+        np.random.seed(seed)
+        random.seed(seed)
+    
+    try:
+        if is_multivariate:
+            return _generate_multivariate_sample(
+                seq_len, num_features, anomaly_sample_ratio, activate_function, use_attribute_set
+            )
+        elif anomaly_sample_ratio == 1:
+            return _generate_univariate_anomaly_sample(seq_len, metrics, use_attribute_set)
+        else:
+            return _generate_univariate_mixed_sample(seq_len, anomaly_sample_ratio, metrics, use_attribute_set)
+    except Exception as e:
+        logger.debug(f"Worker failed to generate sample: {e}")
+        return None
+
+
 def generate_dataset(
     num_samples: int = DEFAULT_NUM_SAMPLES, 
     seq_len: Optional[int] = None, 
@@ -232,7 +274,8 @@ def generate_dataset(
     num_features: Optional[int] = None, 
     activate_function: bool = False, 
     metrics: Optional[List] = None,
-    use_attribute_set: bool = False
+    use_attribute_set: bool = False,
+    num_workers: Optional[int] = DEFAULT_NUM_WORKERS
 ) -> List[Dict]:
     """
     Generate a synthetic time series dataset for anomaly detection.
@@ -259,6 +302,10 @@ def generate_dataset(
         If True, generate attributes directly from ALL_ATTRIBUTE_SET by weight.
         If False, select metric from synthetic.json to generate attributes.
         Using True is recommended for more flexible generation without JSON constraints.
+    num_workers : int, optional
+        Number of worker processes to use for parallel generation.
+        If None, uses the number of CPU cores available.
+        Set to 1 to disable multiprocessing.
 
     Returns
     -------
@@ -276,10 +323,22 @@ def generate_dataset(
         raise ValueError("Sequence length must be greater than 0")
     if not 0 <= anomaly_sample_ratio <= 1:
         raise ValueError("Anomaly sample ratio must be between 0 and 1")
+    if num_workers is not None and num_workers <= 0:
+        raise ValueError("Number of workers must be greater than 0 or None")
+    
+    # Determine number of workers
+    if num_workers is None:
+        num_workers = mp.cpu_count()
+    elif num_workers == 1:
+        num_workers = None  # Disable multiprocessing
     
     # Log configuration
     logger.info(f"Starting dataset generation with {num_samples} samples")
     logger.info(f"Configuration: multivariate={is_multivariate}, seq_len={seq_len}, anomaly_ratio={anomaly_sample_ratio}")
+    if num_workers:
+        logger.info(f"Using {num_workers} worker processes for parallel generation")
+    else:
+        logger.info("Using single-threaded generation")
     
     if is_multivariate and num_features is None:
         logger.warning("Multivariate mode enabled without fixed num_features - samples may have different dimensions")
@@ -294,30 +353,120 @@ def generate_dataset(
     else:
         desc = "Generating univariate mixed samples"
     
-    # Generate samples with progress bar
-    count = 0
-    pbar = tqdm(total=num_samples, desc=desc)
-    
-    while count < num_samples:
-        current_seq_len = seq_len if seq_len is not None else random_seq_len()
+    # Generate samples
+    if num_workers is None:
+        # Single-threaded generation (original method)
+        count = 0
+        pbar = tqdm(total=num_samples, desc=desc)
         
-        # Generate sample based on type
-        if is_multivariate:
-            sample = _generate_multivariate_sample(
-                current_seq_len, num_features, anomaly_sample_ratio, activate_function, use_attribute_set
+        while count < num_samples:
+            current_seq_len = seq_len if seq_len is not None else random_seq_len()
+            
+            # Generate sample based on type
+            if is_multivariate:
+                sample = _generate_multivariate_sample(
+                    current_seq_len, num_features, anomaly_sample_ratio, activate_function, use_attribute_set
+                )
+            elif anomaly_sample_ratio == 1:
+                sample = _generate_univariate_anomaly_sample(current_seq_len, metrics, use_attribute_set)
+            else:
+                sample = _generate_univariate_mixed_sample(current_seq_len, anomaly_sample_ratio, metrics, use_attribute_set)
+            
+            # Add to dataset if generation succeeded
+            if sample is not None:
+                dataset.append(sample)
+                count += 1
+                pbar.update(1)
+        
+        pbar.close()
+    else:
+        # Multi-process generation
+        pbar = tqdm(total=num_samples, desc=desc)
+        
+        # Prepare task arguments
+        tasks = []
+        task_count = 0
+        np.random.seed()  # Initialize random state
+        
+        # Generate enough tasks (with some buffer for failed generations)
+        max_attempts = int(num_samples * 1.5)  # 50% buffer for failed attempts
+        
+        for _ in range(max_attempts):
+            if task_count >= num_samples:
+                break
+            current_seq_len = seq_len if seq_len is not None else random_seq_len()
+            # Use a unique seed for each task to ensure reproducibility
+            seed = np.random.randint(0, 2**31)
+            task_args = (
+                current_seq_len, is_multivariate, num_features, anomaly_sample_ratio,
+                activate_function, metrics, use_attribute_set, seed
             )
-        elif anomaly_sample_ratio == 1:
-            sample = _generate_univariate_anomaly_sample(current_seq_len, metrics, use_attribute_set)
-        else:
-            sample = _generate_univariate_mixed_sample(current_seq_len, anomaly_sample_ratio, metrics, use_attribute_set)
+            tasks.append(task_args)
+            task_count += 1
         
-        # Add to dataset if generation succeeded
-        if sample is not None:
-            dataset.append(sample)
-            count += 1
-            pbar.update(1)
+        # Execute tasks in parallel
+        with ProcessPoolExecutor(max_workers=num_workers) as executor:
+            # Submit all tasks
+            future_to_task = {executor.submit(_generate_single_sample_worker, task): task for task in tasks}
+            
+            # Collect results as they complete
+            completed = 0
+            for future in as_completed(future_to_task):
+                if completed >= num_samples:
+                    break
+                try:
+                    sample = future.result()
+                    if sample is not None:
+                        dataset.append(sample)
+                        completed += 1
+                        pbar.update(1)
+                except Exception as e:
+                    logger.debug(f"Task failed with exception: {e}")
+        
+        pbar.close()
+        
+        # If we didn't get enough samples, generate more in parallel
+        if len(dataset) < num_samples:
+            remaining = num_samples - len(dataset)
+            logger.warning(f"Only generated {len(dataset)} samples, generating remaining {remaining} samples in parallel")
+            pbar = tqdm(total=remaining, desc="Generating remaining samples")
+            
+            # Continue generating in parallel until we have enough samples
+            with ProcessPoolExecutor(max_workers=num_workers) as executor:
+                completed = len(dataset)
+                
+                while completed < num_samples:
+                    # Prepare batch of tasks for remaining samples
+                    batch_size = min(num_workers * 2, num_samples - completed)  # Generate 2x batch for buffer
+                    batch_tasks = []
+                    
+                    for _ in range(batch_size):
+                        current_seq_len = seq_len if seq_len is not None else random_seq_len()
+                        seed = np.random.randint(0, 2**31)
+                        task_args = (
+                            current_seq_len, is_multivariate, num_features, anomaly_sample_ratio,
+                            activate_function, metrics, use_attribute_set, seed
+                        )
+                        batch_tasks.append(task_args)
+                    
+                    # Submit batch tasks
+                    future_to_task = {executor.submit(_generate_single_sample_worker, task): task for task in batch_tasks}
+                    
+                    # Collect results as they complete
+                    for future in as_completed(future_to_task):
+                        if completed >= num_samples:
+                            break
+                        try:
+                            sample = future.result()
+                            if sample is not None:
+                                dataset.append(sample)
+                                completed += 1
+                                pbar.update(1)
+                        except Exception as e:
+                            logger.debug(f"Task failed with exception: {e}")
+            
+            pbar.close()
     
-    pbar.close()
     logger.info(f"Successfully generated {len(dataset)} samples")
     return dataset
 
@@ -328,11 +477,11 @@ if __name__ == "__main__":
         os.makedirs(OUTPUT_DIR)
     
     # Dataset configuration
-    num_samples = 100
-    seq_len = 2500
+    num_samples = 1000000
+    seq_len = None
     anomaly_sample_ratio = 1.0
-    is_multivariate = True
-    num_features = 5
+    is_multivariate = False
+    num_features = 1
     use_attribute_set = True  # Recommended: use ALL_ATTRIBUTE_SET directly
 
     dataset = generate_dataset(
