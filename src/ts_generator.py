@@ -169,7 +169,9 @@ def generate_seasonal_wave(period, amplitude_list, split_points, seq_len, wave_t
         params_dict = {'wave_type': wave_type}
 
         if wave_type == 'sin':
-            num_harmonics = np.random.randint(2, max(2, min(int(period) // 6, 10)))
+            # Ensure upper bound > 2 even when period is small
+            upper = max(3, min(max(int(period) // 6, 2), 10) + 1)
+            num_harmonics = np.random.randint(2, upper)
             params_dict['num_harmonics'] = num_harmonics
             harmonics = []
             for n in range(1, num_harmonics + 1):
@@ -983,11 +985,11 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             anomaly_type = local_char["type"]
             
             if anomaly_type == "outlier":
-                multiplier = random.uniform(1.0, 50.0)
+                multiplier = 1.0 + np.random.exponential(scale=2.0)
             elif anomaly_type in ["upward spike", "downward spike", "continuous upward spike", "continuous downward spike", "wide upward spike", "wide downward spike"]:
-                multiplier = random.uniform(1.0, 10.0)
+                multiplier = 0.5 + np.random.exponential(scale=1.0)
             else:
-                multiplier = random.uniform(0.5, 2.0)
+                multiplier = 0.3 + np.random.exponential(scale=0.3)
             
             local_amplitude = multiplier * base_scale
             local_amplitude = np.abs(random.normalvariate(local_amplitude, local_amplitude / 5))
@@ -1038,7 +1040,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         if local_char["type"] == "shake":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-            local_amplitude *= 0.8
+            local_amplitude *= 0.2
             peak_start = local_position
             peak_length = random.randint(6, int(seq_len * 0.15))
             func = random.choice([
@@ -1053,7 +1055,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "upward spike":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            local_amplitude *= 1.8
+            local_amplitude *= 1.0
             peak_start = local_position
             spike = generate_spike(local_amplitude)
             peak_length = len(spike)
@@ -1065,7 +1067,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "downward spike":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            local_amplitude *= 1.8
+            local_amplitude *= 1.0
             peak_start = local_position
             spike = generate_spike(-local_amplitude)
             peak_length = len(spike)
@@ -1077,7 +1079,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "continuous upward spike":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            local_amplitude *= 1.5
+            local_amplitude *= 0.8
             peak_region_start = local_position
             num_peaks = random.randint(2, 5)
             peaks = []
@@ -1099,7 +1101,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "continuous downward spike":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            local_amplitude *= 1.5
+            local_amplitude *= 0.8
             peak_region_start = local_position
             num_peaks = random.randint(2, 5)
             peaks = []
@@ -1310,9 +1312,10 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "wide upward spike":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            local_amplitude *= 0.8
+            rise_length = random.randint(int(seq_len * 0.02), min(int(seq_len * 0.08), 500))
             peak_length = random.randint(1, 4)
-            fall_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            fall_length = random.randint(int(seq_len * 0.02), min(int(seq_len * 0.08), 500))
             y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
             y_abnormal[local_position + rise_length:local_position + rise_length + peak_length] += local_amplitude
             y_abnormal[local_position + rise_length + peak_length:local_position + rise_length + peak_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
@@ -1323,7 +1326,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "outlier":
             if local_amplitude is None:
                 local_amplitude = (4.0 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            local_amplitude *= 2.0
+            local_amplitude *= 0.5
             direction = 1 if random.random() > 0.5 else -1
             y_abnormal[local_position] += direction * local_amplitude
             local_char["position_end"] = local_position + 1
@@ -1333,9 +1336,10 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         elif local_char["type"] == "wide downward spike":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            drop_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            local_amplitude *= 0.8
+            drop_length = random.randint(int(seq_len * 0.02), min(int(seq_len * 0.08), 500))
             peak_length = random.randint(1, 4)
-            rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
+            rise_length = random.randint(int(seq_len * 0.02), min(int(seq_len * 0.08), 500))
             y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
             y_abnormal[local_position + drop_length:local_position + drop_length + peak_length] -= local_amplitude
             y_abnormal[local_position + drop_length + peak_length:local_position + drop_length + peak_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
