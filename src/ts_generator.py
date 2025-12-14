@@ -966,28 +966,63 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
     # 应用局部特征
     for local_char in attribute_pool["local"]:
         local_position = local_char["position_start"]
-        # local_amplitude = local_char["amplitude"]
-        # use attribute_pool['seasonal] instead
-        if 'amplitude' in attribute_pool['seasonal'] and attribute_pool['seasonal']['amplitude'] != 0.0:
-            local_amplitude = 0.3 * attribute_pool['seasonal']['amplitude']
-        elif 'amplitude' in attribute_pool['trend'] and attribute_pool['trend']['amplitude'] != 0.0:
-            local_amplitude = 0.3 * attribute_pool['trend']['amplitude']
-        else:
-            local_amplitude = local_char["amplitude"]
-
-        # adjust local_amplitude for no periodicity and no trend
-        if attribute_pool['seasonal']['type'] == "no periodic fluctuation" and attribute_pool['trend']['type'] == "keep steady":
-            if attribute_pool['noise']['type'] =="almost no noise":
-                local_amplitude /= 5
-            elif attribute_pool['noise']['type'] == "low noise":
-                local_amplitude /= 2.5
-            elif attribute_pool['noise']['type'] == "moderate noise":
-                local_amplitude /= 1.2
         
+        # 1. Determine Base Scale (Priority: Seasonal > Trend > Overall)
+        if 'amplitude' in attribute_pool['seasonal'] and attribute_pool['seasonal']['amplitude'] != 0.0:
+            base_scale = attribute_pool['seasonal']['amplitude']
+        elif 'amplitude' in attribute_pool['trend'] and attribute_pool['trend']['amplitude'] != 0.0:
+            base_scale = attribute_pool['trend']['amplitude']
+        else:
+            base_scale = overall_amplitude
+
+        # 2. Determine Local Amplitude
+        local_amplitude = local_char.get("amplitude")
+
+        if local_amplitude is None:
+            # Calculate based on anomaly type groups
+            anomaly_type = local_char["type"]
+            
+            if anomaly_type == "outlier":
+                multiplier = random.uniform(1.0, 50.0)
+            elif anomaly_type in ["upward spike", "downward spike", "continuous upward spike", "continuous downward spike", "wide upward spike", "wide downward spike"]:
+                multiplier = random.uniform(1.0, 10.0)
+            else:
+                multiplier = random.uniform(0.5, 2.0)
+            
+            local_amplitude = multiplier * base_scale
+            local_amplitude = np.abs(random.normalvariate(local_amplitude, local_amplitude / 5))
+
+        # 3. SNR Guarantee: Ensure anomaly is visible above noise floor
+        noise_std_est = 0.0
+        if "noise" in attribute_pool:
+            if "std" in attribute_pool["noise"]:
+                noise_std_est = attribute_pool["noise"]["std"]
+            else:
+                # Estimate noise std based on noise type (reference: 5 * base_scale)
+                noise_scale_ref = 5.0 * base_scale
+                
+                noise_type = attribute_pool["noise"].get("type", "low noise")
+                if noise_type == "almost no noise":
+                    noise_std_est =  0.003 * noise_scale_ref
+                elif noise_type == "low noise":
+                    noise_std_est = 0.01 * noise_scale_ref
+                elif noise_type == "moderate noise":
+                    noise_std_est = 0.02 * noise_scale_ref * 3.0
+                elif noise_type == "high noise":
+                    noise_std_est = 0.03 * noise_scale_ref * 5.0
+        
+        # Apply minimum amplitude threshold (K * noise_std)
+        high_visibility_types = ["outlier", "upward spike", "downward spike", "continuous upward spike", "continuous downward spike", "wide upward spike", "wide downward spike"]
+        sigma_multiplier = 6.0 if local_char["type"] in high_visibility_types else 3.0
+        min_amplitude = sigma_multiplier * noise_std_est
+
+        if local_amplitude < min_amplitude:
+            local_amplitude = min_amplitude
+
+        # 4. Multivariate Scaling
         if is_multi:
             local_amplitude *= 2
 
-        local_amplitude = np.abs(random.normalvariate(local_amplitude, local_amplitude / 3))
         if local_position is None:
             # 动态计算位置上限，根据异常类型的最大长度确定
             max_anomaly_len = get_max_anomaly_length(local_char["type"], seq_len)
@@ -1003,6 +1038,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
         if local_char["type"] == "shake":
             if local_amplitude is None:
                 local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            local_amplitude *= 0.8
             peak_start = local_position
             peak_length = random.randint(6, int(seq_len * 0.15))
             func = random.choice([
@@ -1279,7 +1315,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             fall_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
             y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
             y_abnormal[local_position + rise_length:local_position + rise_length + peak_length] += local_amplitude
-            y_abnormal[local_position + rise_length + peak_length:local_position + rise_length + peak_length + fall_length] += generate_ts_change(fall_length, -local_amplitude)
+            y_abnormal[local_position + rise_length + peak_length:local_position + rise_length + peak_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
             local_char["position_end"] = local_position + rise_length + peak_length + fall_length
             local_char["detail"] = f"A local wide upward spike anomaly, with amplitude {local_amplitude:.2f}"
 
@@ -1302,7 +1338,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             rise_length = random.randint(int(seq_len * 0.02), int(seq_len * 0.08))
             y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
             y_abnormal[local_position + drop_length:local_position + drop_length + peak_length] -= local_amplitude
-            y_abnormal[local_position + drop_length + peak_length:local_position + drop_length + peak_length + rise_length] += generate_ts_change(rise_length, local_amplitude)
+            y_abnormal[local_position + drop_length + peak_length:local_position + drop_length + peak_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
             local_char["position_end"] = local_position + drop_length + peak_length + rise_length
             local_char["detail"] = f"A local wide downward spike anomaly, with amplitude {local_amplitude:.2f}"
 
@@ -1483,9 +1519,11 @@ def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=Non
         overall_amplitude = attribute_pool['overall_amplitude']
         overall_bias = attribute_pool['overall_bias']
     else:
-        overall_amplitude_e = np.random.choice([-1, 0, 1, 2, 3, 4, 5, 6, 7], p=[0.2, 0.3, 0.3, 0.05, 0.05, 0.03, 0.03, 0.03, 0.01])
-        overall_amplitude = np.random.uniform(10.0 ** (overall_amplitude_e - 1), 10.0 ** (overall_amplitude_e + 1))
-        overall_bias = np.random.uniform(-(10.0 ** (overall_amplitude_e + 1)), 10.0 ** (overall_amplitude_e + 1))
+        # Modified to match the scale of generate_attributes_from_set (0.1-10.0 for amp, -5.0-5.0 for bias)
+        # Previous logic used powers of 10 which caused huge inconsistencies.
+        overall_amplitude = random.uniform(0.1, 10.0)
+        overall_bias = random.uniform(-5.0, 5.0)
+        
         attribute_pool['overall_amplitude'] = overall_amplitude
         attribute_pool['overall_bias'] = overall_bias
 

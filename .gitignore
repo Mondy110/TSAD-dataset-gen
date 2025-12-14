@@ -5,3 +5,5 @@ data_generate
 *.ipynb
 test_multi.py
 test.py
+.github/
+generate_univariate_csv.py

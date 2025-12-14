@@ -452,11 +452,11 @@ def generate_attributes_from_set(
     ))
     
     description["local"] = []
-    for char in local_chars:
+    for char, (pos, amp) in zip(local_chars, change_positions):
         description["local"].append({
             "type": char,
-            "position_start": None,
-            "amplitude": random.uniform(amplitude_range[0], amplitude_range[1])
+            "position_start": pos,
+            "amplitude": amp
         })
     
     # Generate frequency attributes
@@ -605,6 +605,8 @@ def generate_univariate_timeseries(
         scaled_normal_timeseries /= scale_factor
     labels = uni_ts['labels']
     attribute = uni_ts['attribute_pool']
+    # Preserve full attribute_pool for downstream description/text generation
+    attribute['full_attribute_pool'] = attribute_pool
 
     return scaled_normal_timeseries, scaled_timeseries, labels, attribute
 
