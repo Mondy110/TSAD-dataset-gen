@@ -17,7 +17,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import multiprocessing as mp
 
 # ==============================================================================
-# Logging Configuration
+# Logging Configurationgit
 # ==============================================================================
 
 logging.basicConfig(
