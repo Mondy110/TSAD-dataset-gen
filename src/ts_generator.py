@@ -23,7 +23,7 @@ all_attribute_set = ALL_ATTRIBUTE_SET
 
 def generate_random_attributes(overall_attribute: Dict[str, Dict[str, float]], change_attribute: Dict[str, float], change_positions: Optional[List[Tuple[Optional[int], Optional[float]]]] = None, seq_len: int = 512):
     if change_positions is None:
-        change_positions = [(None, None) for _ in range(random.randint(0, 3))]
+        change_positions = [(None, None) for _ in range(random.randint(0, 5))]
     description = {}
 
     description["seasonal"] = {
@@ -79,7 +79,7 @@ def generate_controlled_attributes(attribute_set, change_positions: Optional[Lis
         生成的属性字典，包含 num_seasonal_anomalies 字段
     """
     if change_positions is None:
-        change_positions = [(None, None) for _ in range(random.randint(0, 3))]
+        change_positions = [(None, None) for _ in range(random.randint(0, 5))]
     description = {}
 
     seasonal_p = [all_attribute_set['overall_attribute']['seasonal'][i] for i in attribute_set['seasonal']['attributes']]
@@ -985,7 +985,10 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             anomaly_type = local_char["type"]
             
             if anomaly_type == "outlier":
-                multiplier = 1.0 + np.random.exponential(scale=2.0)
+                if random.random() < 0.05:
+                    multiplier = random.uniform(10.0, 20.0)
+                else:
+                    multiplier = 1.0 + np.random.exponential(scale=2.0)
             elif anomaly_type in ["upward spike", "downward spike", "continuous upward spike", "continuous downward spike", "wide upward spike", "wide downward spike"]:
                 multiplier = 0.5 + np.random.exponential(scale=1.0)
             else:
@@ -1030,9 +1033,16 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             max_anomaly_len = get_max_anomaly_length(local_char["type"], seq_len)
             position_upper_bound = max(1, seq_len - max_anomaly_len)
             
+            # 动态调整最小间距：如果异常数量多，则允许间距更小
+            num_anomalies = len(attribute_pool['local'])
+            if num_anomalies <= 5:
+                min_dist = seq_len / 10.0
+            else:
+                min_dist = max(max_anomaly_len * 1.2, seq_len // 100)
+            
             while True:
                 local_position = random.randint(1, position_upper_bound)
-                if all([abs(local_position - i['position_start']) > seq_len / 8 for i in attribute_pool['local'] if i['position_start'] is not None]):
+                if all([abs(local_position - i['position_start']) > min_dist for i in attribute_pool['local'] if i['position_start'] is not None]):
                     local_char['position_start'] = local_position
                     break
 

@@ -586,6 +586,18 @@ def generate_univariate_timeseries(
                 num_seasonal_anomalies
             )
         
+        # Optional: boost outlier count when only outliers exist (no seasonal anomalies and no other local types)
+        # Condition: only outlier types present, no seasonal anomalies
+        locals_list = attribute_pool.get("local", [])
+        seasonal_count = attribute_pool.get("num_seasonal_anomalies", 0)
+        if seasonal_count == 0 and locals_list and all(l.get("type") == "outlier" for l in locals_list):
+            if random.random() < 0.2:
+                max_extra = max(0, seq_len // 200)
+                if max_extra > 0:
+                    extra_num = min(random.randint(5, 30), max_extra)
+                    for _ in range(extra_num):
+                        attribute_pool["local"].append({"type": "outlier", "position_start": None, "amplitude": None})
+        
         num_seasonal_anomalies_to_use = attribute_pool.get('num_seasonal_anomalies', 0)
         
         normal_timeseries, timeseries, attribute_pool = generate_time_series(
