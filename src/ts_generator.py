@@ -501,11 +501,12 @@ def rand_union(a: float, b: float, c: float, d: float) -> float:
     else:
         return c + (r - len1)
 
-def generate_random_intervals(n: int, num_generated: Optional[int]=None) -> list[tuple[int, int]]:
+def generate_random_intervals(n: int, num_generated: Optional[int]=None, min_len: int=1) -> list[tuple[int, int]]:
     """ Generate random intervals within a range of n.
     Args:
         n (int): The upper limit of the range.
         num_generated (int, optional): The number of intervals to generate. Defaults to None, which generates a random number of intervals.
+        min_len (int, optional): The minimum length of each interval. Defaults to 1.
     Returns:
         list[tuple[int, int]]: A list of tuples representing the start index and length of each interval.
     """
@@ -514,15 +515,26 @@ def generate_random_intervals(n: int, num_generated: Optional[int]=None) -> list
 
     if n < 1:
         return []
+    
+    # Ensure min_len is valid
+    min_len = max(1, min(min_len, n))
 
     if num_generated is None:
         num_tuples = random.randint(1, 2)
     else:
         num_tuples = num_generated
+
+    # If min_len covers the full range, return a single interval.
+    if min_len >= n:
+        return [(0, n)] if num_tuples >= 1 else []
     
     max_attempts = 20 
     for _ in range(max_attempts):
-        max_len = n // 4 + 1
+        # Allow max_len to be at least min_len, but cap at n
+        max_len = max(n // 4 + 1, min_len)
+        if max_len > n:
+            max_len = n
+            
         intervals = []
         occupied = [False] * n
         total_len = 0
@@ -530,7 +542,12 @@ def generate_random_intervals(n: int, num_generated: Optional[int]=None) -> list
 
         for _ in range(num_tuples):
             scale_factor = 2
-            len_sample = 1 + int(np.floor((random.random()**scale_factor) * max_len))
+            # Generate length in range [min_len, max_len]
+            # Using the same distribution shape but shifted
+            range_size = max_len - min_len + 1
+            rand_offset = int(np.floor((random.random()**scale_factor) * range_size))
+            len_sample = min_len + rand_offset
+            
             length = min(len_sample, max_len)
 
             if total_len + length >= n:
@@ -594,7 +611,21 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
 
         # Determine anomaly periods
         num_cycles = int(np.floor(seq_len / period))
-        anomaly_cycle_indices = generate_random_intervals(num_cycles, num_seasonal_anomalies)
+        min_points = max(1, seq_len // 30)
+
+        # Guard against invalid period
+        if period <= 0:
+            return y_normal, y_abnormal
+
+        # Calculate minimum cycles needed to cover at least min_points
+        min_cycles_needed = max(1, int(np.ceil(min_points / period)))
+
+        if num_cycles < min_cycles_needed:
+            anomaly_cycle_indices = []
+        else:
+            anomaly_cycle_indices = generate_random_intervals(
+                num_cycles, num_seasonal_anomalies, min_len=min_cycles_needed
+            )
 
         # Prepare anomaly type selection based on wave_type
         select_anomaly_type = None
@@ -622,11 +653,23 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
             cur_amp = amp[segment_idx]
 
             # Select anomaly subinterval length
-            anomaly_len = random.randint(max(1, int(0.2 * period * len_)), max(1, int(period * len_)))
+            upper_bound = max(1, int(period * len_))
+            if upper_bound < min_points or segment_length < min_points:
+                continue
+
+            lower_bound = max(1, int(0.2 * period * len_), min_points)
+            if lower_bound > upper_bound:
+                lower_bound = upper_bound
+            
+            anomaly_len = random.randint(lower_bound, upper_bound)
+
             if anomaly_len > segment_length:
                 anomaly_len = segment_length
 
             anomaly_start_idx, anomaly_len = find_high_variance_subinterval(normal_wave, start, end, anomaly_len)
+            if anomaly_len < min_points:
+                anomaly_len = min_points
+                anomaly_start_idx = random.randint(start, end - min_points)
             anomaly_end_idx = min(anomaly_start_idx + anomaly_len, seq_len)
 
             # Select anomaly type
@@ -648,18 +691,15 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                 anomaly_details = f"A seasonal waveform change anomaly, with the sine wave transformed to a {anomaly_wave_type} wave in the subinterval"
 
             elif anomaly_type == "frequency_change":
-                anomaly_period = rand_union(0.5, 0.8, 1.4, 2.0) * period
+                anomaly_period = rand_union(0.2, 0.6, 1.5, 3.0) * period
                 anomaly_wave, _ = generate_seasonal_wave(
-                    # (need further confirmation) add --> anomaly_params_dict
                     anomaly_period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
                 anomaly_details = f"A seasonal period change anomaly, with the period adjusted to {anomaly_period:.1f} in the subinterval"
 
             elif anomaly_type == "phase_shift" and wave_type == 'sin':
                 phase_shift = random.uniform(0, 2 * np.pi)
-                # add --> or abs(phase_shift - 2 * np.pi) < 0.1
-                # whether to increase the threshold
-                while abs(phase_shift) < 0.1 or abs(phase_shift - 2 * np.pi) < 0.1:  # Ensure at least 0.1 radian change
+                while abs(phase_shift) < 0.5 or abs(phase_shift - 2 * np.pi) < 0.5:  # Ensure at least 0.5 radian change
                     phase_shift = random.uniform(0, 2 * np.pi)
                 for harmonic in anomaly_params_dict['harmonics']:
                     harmonic['phase'] += phase_shift
@@ -688,13 +728,17 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
 
             elif anomaly_type == "remove_harmonic" and wave_type == 'sin':
                 if len(anomaly_params_dict['harmonics']) > 1:
-                    remove_idx = random.randint(0, len(anomaly_params_dict['harmonics']) - 1)
+                    # Prioritize removing lower-order harmonics (which have higher amplitude 1/n)
+                    # Pick from the first min(3, len) harmonics
+                    limit = min(3, len(anomaly_params_dict['harmonics']))
+                    remove_idx = random.randint(0, limit - 1)
+                    
                     del anomaly_params_dict['harmonics'][remove_idx]
                     anomaly_params_dict['num_harmonics'] -= 1
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = "A seasonal harmonic removal anomaly, with one harmonic omitted in the subinterval"
+                    anomaly_details = "A seasonal harmonic removal anomaly, with a significant harmonic omitted in the subinterval"
                 else:
                     anomaly_wave = normal_wave[start:end]
                     anomaly_details = "An attempted seasonal harmonic removal anomaly, with no change as only one harmonic remains"
@@ -704,8 +748,7 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                     harmonic = random.choice(anomaly_params_dict['harmonics'])
                     original_phase = harmonic['phase']
                     harmonic['phase'] = random.uniform(0, 2 * np.pi)
-                    # whether to increase the threshold, affect the harmonic phase
-                    while abs(harmonic['phase'] - original_phase) < 0.6:
+                    while abs(harmonic['phase'] - original_phase) < 1.5:
                         harmonic['phase'] = random.uniform(0, 2 * np.pi)
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
@@ -716,9 +759,8 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                 if anomaly_params_dict['harmonics']:
                     harmonic = random.choice(anomaly_params_dict['harmonics'])
                     original_amp_mod_depth = harmonic['amp_mod_depth']
-                    harmonic['amp_mod_depth'] = random.uniform(0, 0.05)
-                    while abs(harmonic['amp_mod_depth'] - original_amp_mod_depth) < 0.01:
-                        harmonic['amp_mod_depth'] = random.uniform(0, 0.05)
+                    # Significantly increase modulation depth to make it visible (0.2 to 0.5)
+                    harmonic['amp_mod_depth'] = random.uniform(0.2, 0.5)
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
@@ -727,9 +769,13 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
             elif anomaly_type == "modify_harmonic_mod_freq" and wave_type == 'sin':
                 if anomaly_params_dict['harmonics']:
                     harmonic = random.choice(anomaly_params_dict['harmonics'])
+                    
+                    # Ensure modulation is visible
+                    harmonic['amp_mod_depth'] = random.uniform(0.3, 0.6)
+                    
                     original_mod_freq_factor = harmonic['mod_freq_factor']
                     harmonic['mod_freq_factor'] = random.uniform(1, 3)
-                    while abs(harmonic['mod_freq_factor'] - original_mod_freq_factor) < 0.1:
+                    while abs(harmonic['mod_freq_factor'] - original_mod_freq_factor) < 0.5:
                         harmonic['mod_freq_factor'] = random.uniform(1, 3)
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
@@ -739,9 +785,12 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
             elif anomaly_type == "modify_harmonic_mod_phase" and wave_type == 'sin':
                 if anomaly_params_dict['harmonics']:
                     harmonic = random.choice(anomaly_params_dict['harmonics'])
+                    
+                    # Ensure modulation is visible
+                    harmonic['amp_mod_depth'] = random.uniform(0.3, 0.6)
+                    
                     original_mod_phase = harmonic['mod_phase']
                     harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
-                    # whether to increase the threshold, affect the harmonic amplitude phase
                     while abs(harmonic['mod_phase'] - original_mod_phase) < 0.1:
                         harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
                     anomaly_wave, _ = generate_seasonal_wave(
@@ -771,7 +820,6 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                 all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
                 current_families = [comp['family'] for comp in anomaly_params_dict['wavelet_components']]
                 new_family = random.choice([f for f in all_wavelet_families if f not in current_families] or all_wavelet_families)
-                # change all families?
                 for comp in anomaly_params_dict['wavelet_components']:
                     comp['family'] = new_family
                 anomaly_wave, _ = generate_seasonal_wave(
@@ -784,7 +832,6 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                     for wp in comp['wavelets']:
                         original_s = wp['s']
                         wp['s'] *= rand_union(0.5, 0.8, 1.4, 2.0)
-                        # whether to increase the threshold
                         while abs(wp['s'] - original_s) < 0.2 * original_s:
                             wp['s'] = original_s * rand_union(0.5, 0.8, 1.4, 2.0)
                 anomaly_wave, _ = generate_seasonal_wave(
@@ -797,7 +844,6 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                     for wp in comp['wavelets']:
                         original_tau = wp['tau']
                         wp['tau'] = (wp['tau'] + random.uniform(-period/4, period/4)) % period
-                        # whether to increase the threshold
                         while abs(wp['tau'] - original_tau) < 0.2 * period:
                             wp['tau'] = (original_tau + random.uniform(-period/4, period/4)) % period
                 anomaly_wave, _ = generate_seasonal_wave(
@@ -809,10 +855,9 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                 for comp in anomaly_params_dict['wavelet_components']:
                     for wp in comp['wavelets']:
                         original_A = wp['A']
-                        wp['A'] *= rand_union(0.5, 0.8, 1.4, 2.0)
-                        # whether to increase the threshold
+                        wp['A'] *= rand_union(0.2, 0.6, 1.5, 3.0)
                         while abs(wp['A'] - original_A) < 0.2 * original_A:
-                            wp['A'] = original_A * rand_union(0.5, 0.8, 1.4, 2.0)
+                            wp['A'] = original_A * rand_union(0.2, 0.6, 1.5, 3.0)
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
@@ -824,7 +869,7 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                 new_wavelets = [{
                     's': random.uniform(period / 4, period / 2),
                     'tau': random.uniform(0, period),
-                    'A': random.uniform(0.5, 1.0)
+                    'A': random.uniform(0.8, 1.5)
                 }]
                 anomaly_params_dict['wavelet_components'].append({'family': new_family, 'wavelets': new_wavelets})
                 anomaly_wave, _ = generate_seasonal_wave(
@@ -834,12 +879,21 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
 
             elif anomaly_type == "remove_wavelet" and wave_type == 'wavelet':
                 if len(anomaly_params_dict['wavelet_components']) > 1:
-                    remove_idx = random.randint(0, len(anomaly_params_dict['wavelet_components']) - 1)
+                    # Find the component with the highest energy contribution to remove
+                    max_energy = -1
+                    remove_idx = 0
+                    for idx, comp in enumerate(anomaly_params_dict['wavelet_components']):
+                        # Estimate energy as sum of A/sqrt(s)
+                        energy = sum(w['A'] / np.sqrt(w['s']) for w in comp['wavelets'])
+                        if energy > max_energy:
+                            max_energy = energy
+                            remove_idx = idx
+                            
                     del anomaly_params_dict['wavelet_components'][remove_idx]
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = "A seasonal wavelet removal anomaly, with one wavelet component removed in the subinterval"
+                    anomaly_details = "A seasonal wavelet removal anomaly, with the most significant wavelet component removed in the subinterval"
                 else:
                     anomaly_wave = normal_wave[start:end]
                     anomaly_details = "An attempted seasonal wavelet removal anomaly, with no change as only one wavelet component remains"
@@ -854,14 +908,12 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
                 anomaly_details = f"A seasonal amplitude scaling anomaly, with the amplitude scaled by {scale_factor:.2f} in the subinterval"
 
             elif anomaly_type == "noise_injection":
-                # whether to increase the threshold
-                noise_level = random.uniform(0.05, 0.1) * cur_amp
+                noise_level = random.uniform(0.1, 0.2) * cur_amp
                 noise = np.random.normal(0, noise_level, segment_length)
                 anomaly_wave = normal_wave[start:end] + noise
                 anomaly_details = f"A seasonal noise injection anomaly, with noise of level {noise_level:.2f} added in the subinterval"
 
             # Apply anomaly to subinterval
-            # existing a small bias
             y_abnormal[anomaly_start_idx:anomaly_end_idx] = anomaly_wave[anomaly_start_idx - start:anomaly_end_idx - start]
             # Record anomaly details
             attribute_pool["seasonal_anomalies"].append({
