@@ -18,6 +18,7 @@ CONFIG_PATH = os.getenv('CHATTS_CONFIG_PATH', DEFAULT_CONFIG_PATH)
 # Attribute Set Configuration
 # ==============================================================================
 
+SEASONAL_FREQUENCY_WEIGHT = 10
 ALL_ATTRIBUTE_SET = {
     # Overall time series characteristics
     "overall_attribute": {
@@ -52,36 +53,36 @@ ALL_ATTRIBUTE_SET = {
     "seasonal_anomalies": {
         "common": {
             "none": 10,
-            "waveform_inversion": 5,
-            "amplitude_scaling": 5,
-            "noise_injection": 5,
-            "frequency_change": 5
+            "waveform_inversion": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "amplitude_scaling": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "noise_injection": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "frequency_change": 5 * SEASONAL_FREQUENCY_WEIGHT
         },
         "sin": {
-            "waveform_change": 5,
-            "phase_shift": 5,
-            "add_harmonic": 3,
-            "remove_harmonic": 3,
-            "modify_harmonic_phase": 3,
-            "modify_harmonic_amp_mod": 3,
-            "modify_harmonic_mod_freq": 3,
-            "modify_harmonic_mod_phase": 3
+            "waveform_change": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "phase_shift": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "add_harmonic": 3 * SEASONAL_FREQUENCY_WEIGHT,
+            "remove_harmonic": 3 * SEASONAL_FREQUENCY_WEIGHT,
+            "modify_harmonic_phase": 3 * SEASONAL_FREQUENCY_WEIGHT,
+            "modify_harmonic_amp_mod": 3 * SEASONAL_FREQUENCY_WEIGHT,
+            "modify_harmonic_mod_freq": 3 * SEASONAL_FREQUENCY_WEIGHT,
+            "modify_harmonic_mod_phase": 3 * SEASONAL_FREQUENCY_WEIGHT
         },
         "square": {
-            "pulse_shift": 5,
-            "pulse_width_modulation": 5
+            "pulse_shift": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "pulse_width_modulation": 5 * SEASONAL_FREQUENCY_WEIGHT
         },
         "triangle": {
-            "pulse_shift": 5,
-            "pulse_width_modulation": 5
+            "pulse_shift": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "pulse_width_modulation": 5 * SEASONAL_FREQUENCY_WEIGHT
         },
         "wavelet": {
-            "family_change": 5,
-            "scale_change": 5,
-            "shift_change": 5,
-            "amplitude_change": 5,
-            "add_wavelet": 3,
-            "remove_wavelet": 3
+            "family_change": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "scale_change": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "shift_change": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "amplitude_change": 5 * SEASONAL_FREQUENCY_WEIGHT,
+            "add_wavelet": 3 * SEASONAL_FREQUENCY_WEIGHT,
+            "remove_wavelet": 3 * SEASONAL_FREQUENCY_WEIGHT
         }
     },
 
