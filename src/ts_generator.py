@@ -27,6 +27,13 @@ BACKGROUND_SPIKE_WIDTH_PERIOD_CAP = 0.35
 BACKGROUND_SPIKE_BASE_AMP_MIN = 5.0
 BACKGROUND_SPIKE_BASE_AMP_MAX = 10.0
 BACKGROUND_SPIKE_JITTER_RATIO = 0.5
+BACKGROUND_PERIODIC_NOISE_MODULATION_PROB = 0.10
+BACKGROUND_NOISE_MULTIPLIER_MEAN = 5.0
+BACKGROUND_NOISE_MULTIPLIER_STD = 2.0
+BACKGROUND_NOISE_MULTIPLIER_MIN = 0.0
+BACKGROUND_NOISE_MULTIPLIER_MAX = 10.0
+BACKGROUND_NOISE_SEGMENT_RATIO_MIN = 0.20
+BACKGROUND_NOISE_SEGMENT_RATIO_MAX = 0.80
 
 all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
 all_attribute_set = ALL_ATTRIBUTE_SET
@@ -444,6 +451,58 @@ def generate_background_periodic_spikes(seq_len: int, overall_amplitude: float):
     return background_signal, metadata
 
 
+def apply_background_periodic_noise_modulation(noise: np.ndarray, attribute_pool: dict):
+    seq_len = len(noise)
+    metadata = {
+        "enabled": False,
+        "count": 0
+    }
+
+    frequency = attribute_pool.get("frequency", {})
+    period = frequency.get("period", 0)
+    if frequency.get("type") == "no periodicity" or period is None or period <= 0:
+        return noise, metadata
+    if random.random() >= BACKGROUND_PERIODIC_NOISE_MODULATION_PROB:
+        return noise, metadata
+
+    period_int = max(1, int(round(period)))
+    num_cycles = seq_len // period_int
+    if num_cycles < 2 or period_int < 2:
+        return noise, metadata
+
+    segment_length = int(round(
+        period_int * random.uniform(BACKGROUND_NOISE_SEGMENT_RATIO_MIN, BACKGROUND_NOISE_SEGMENT_RATIO_MAX)
+    ))
+    segment_length = max(1, min(segment_length, period_int - 1))
+    segment_offset = random.randint(0, period_int - segment_length)
+    multiplier = float(np.clip(
+        random.normalvariate(BACKGROUND_NOISE_MULTIPLIER_MEAN, BACKGROUND_NOISE_MULTIPLIER_STD),
+        BACKGROUND_NOISE_MULTIPLIER_MIN,
+        BACKGROUND_NOISE_MULTIPLIER_MAX,
+    ))
+
+    modulated_noise = noise.copy()
+    affected_segments = []
+    for cycle_idx in range(num_cycles):
+        start = cycle_idx * period_int + segment_offset
+        end = start + segment_length
+        modulated_noise[start:end] *= multiplier
+        affected_segments.append((int(start), int(end)))
+
+    metadata = {
+        "enabled": True,
+        "period": int(period_int),
+        "num_cycles": int(num_cycles),
+        "segment_offset": int(segment_offset),
+        "segment_length": int(segment_length),
+        "multiplier": round(multiplier, 3),
+        "count": len(affected_segments),
+        "segments": affected_segments,
+        "mode": "amplify" if multiplier > 1.0 else ("shrink" if multiplier < 1.0 else "unchanged"),
+    }
+    return modulated_noise, metadata
+
+
 def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
     max_change = np.abs(np.max(y) - np.min(y))
     noise_level = attribute_pool["noise"]['type']
@@ -525,6 +584,20 @@ def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
         attribute_pool["noise"]["detail"] = attribute_pool["noise"]["detail"][:-2] + ". "
     else:
         raise ValueError("Unknown noise type")
+
+    noise, modulation_metadata = apply_background_periodic_noise_modulation(noise, attribute_pool)
+    attribute_pool["background_periodic_noise_modulation"] = modulation_metadata
+    if modulation_metadata["enabled"]:
+        attribute_pool["noise"]["detail"] += (
+            f" A periodic noise modulation repeats every {modulation_metadata['period']} points, "
+            f"affecting {modulation_metadata['segment_length']} points per cycle "
+            f"with multiplier {modulation_metadata['multiplier']:.2f}."
+        )
+    else:
+        attribute_pool["background_periodic_noise_modulation"] = {
+            "enabled": False,
+            "count": 0
+        }
 
     return noise
 
