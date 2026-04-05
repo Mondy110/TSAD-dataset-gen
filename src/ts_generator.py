@@ -17,6 +17,17 @@ ENABLE_DROP_PROMPT = True
 ENABLE_MULTIPLE_SEASONAL = False
 ENABLE_MULTIPLE_NOISE = False
 
+BACKGROUND_PERIODIC_SPIKE_PROB = 0.02
+BACKGROUND_SPIKE_MIN_PERIOD = 16
+BACKGROUND_SPIKE_WIDTH_RATIO_MIN = 0.10
+BACKGROUND_SPIKE_WIDTH_RATIO_MAX = 0.20
+BACKGROUND_SPIKE_WIDTH_MIN = 2
+BACKGROUND_SPIKE_WIDTH_MAX = 20
+BACKGROUND_SPIKE_WIDTH_PERIOD_CAP = 0.35
+BACKGROUND_SPIKE_BASE_AMP_MIN = 5.0
+BACKGROUND_SPIKE_BASE_AMP_MAX = 10.0
+BACKGROUND_SPIKE_JITTER_RATIO = 0.5
+
 all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
 all_attribute_set = ALL_ATTRIBUTE_SET
 
@@ -352,6 +363,85 @@ def generate_spike(amplitude: float):
     result[rise_length + peak_length:] += generate_ts_change(fall_length, -amplitude)
     
     return result
+
+
+def generate_background_periodic_spikes(seq_len: int, overall_amplitude: float):
+    background_signal = np.zeros(seq_len, dtype=np.float32)
+    metadata = {
+        "enabled": False,
+        "count": 0
+    }
+
+    if seq_len < BACKGROUND_SPIKE_MIN_PERIOD or overall_amplitude <= 0:
+        return background_signal, metadata
+    if random.random() >= BACKGROUND_PERIODIC_SPIKE_PROB:
+        return background_signal, metadata
+
+    period_min = max(BACKGROUND_SPIKE_MIN_PERIOD, int(round(seq_len / 500.0)))
+    period_max = max(period_min + 1, int(round(seq_len / 50.0)))
+    period = random.randint(period_min, period_max)
+
+    raw_width = int(round(period * random.uniform(BACKGROUND_SPIKE_WIDTH_RATIO_MIN, BACKGROUND_SPIKE_WIDTH_RATIO_MAX)))
+    raw_width = max(BACKGROUND_SPIKE_WIDTH_MIN, min(raw_width, BACKGROUND_SPIKE_WIDTH_MAX))
+    safe_width_cap = max(BACKGROUND_SPIKE_WIDTH_MIN, int(np.floor(period * BACKGROUND_SPIKE_WIDTH_PERIOD_CAP)))
+    total_width = min(raw_width, safe_width_cap)
+    total_width = max(BACKGROUND_SPIKE_WIDTH_MIN, total_width)
+
+    direction = 1 if random.random() >= 0.5 else -1
+    base_amplitude = random.uniform(BACKGROUND_SPIKE_BASE_AMP_MIN, BACKGROUND_SPIKE_BASE_AMP_MAX) * overall_amplitude
+    jitter_bound = BACKGROUND_SPIKE_JITTER_RATIO * overall_amplitude
+    offset = random.randint(0, max(0, period - 1))
+
+    positions = []
+    amplitudes = []
+
+    for anchor in range(offset, seq_len - total_width + 1, period):
+        jitter = random.randint(-1, 1)
+        spike_start = min(max(0, anchor + jitter), seq_len - total_width)
+        if positions and spike_start < positions[-1] + total_width:
+            continue
+
+        spike_amplitude = base_amplitude + random.uniform(-jitter_bound, jitter_bound)
+        spike_amplitude = max(0.1 * overall_amplitude, spike_amplitude)
+        signed_amplitude = direction * spike_amplitude
+
+        peak_length = 1 if total_width >= 4 and random.random() < 0.2 else 0
+        max_rise_length = max(1, total_width - peak_length - 1)
+        rise_length = int(round(total_width * random.uniform(0.25, 0.40)))
+        rise_length = max(1, min(rise_length, max_rise_length))
+        fall_length = total_width - rise_length - peak_length
+        if fall_length < 1:
+            fall_length = 1
+            rise_length = max(1, total_width - peak_length - fall_length)
+
+        spike = np.zeros(total_width, dtype=np.float32)
+        spike[:rise_length] += generate_ts_change(rise_length, signed_amplitude, add_random_noise=False)
+        spike[rise_length:] += signed_amplitude
+        spike[rise_length + peak_length:] += generate_ts_change(fall_length, -signed_amplitude, add_random_noise=False)
+
+        background_signal[spike_start:spike_start + total_width] += spike
+        positions.append(int(spike_start))
+        amplitudes.append(float(spike_amplitude))
+
+    if not positions:
+        return background_signal, metadata
+
+    metadata = {
+        "enabled": True,
+        "direction": "positive" if direction > 0 else "negative",
+        "period": int(period),
+        "period_range": [int(period_min), int(period_max)],
+        "width": int(total_width),
+        "base_amplitude": round(float(base_amplitude), 3),
+        "jitter_bound": round(float(jitter_bound), 3),
+        "count": len(positions),
+        "positions": positions,
+        "amplitude_range": [
+            round(float(min(amplitudes)), 3),
+            round(float(max(amplitudes)), 3)
+        ]
+    }
+    return background_signal, metadata
 
 
 def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
@@ -1606,8 +1696,16 @@ def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=Non
     # Apply trend attribute
     y_normal, y_abnormal = generate_trend(attribute_pool, y_normal, y_abnormal, overall_amplitude, overall_bias, seq_len)
 
+    # Add optional periodic background spikes without affecting anomaly labels.
+    y_for_noise = y_abnormal.copy()
+    background_signal, background_metadata = generate_background_periodic_spikes(seq_len, overall_amplitude)
+    attribute_pool["background_periodic_spike"] = background_metadata
+    if background_metadata["enabled"]:
+        y_normal += background_signal
+        y_abnormal += background_signal
+
     # Add noise
-    y_noise = generate_noise(attribute_pool, y_abnormal, overall_amplitude, seq_len)
+    y_noise = generate_noise(attribute_pool, y_for_noise, overall_amplitude, seq_len)
     y_normal += y_noise
     y_abnormal += y_noise
 
