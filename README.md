@@ -179,6 +179,10 @@ TSAD_dataset_gen/
 - **Generation Time**: Multivariate generation with many features may take longer
 - **Anomaly Guarantee**: When `anomaly_sample_ratio=1.0`, the generator ensures all samples contain at least one anomaly
 
+## Acknowledgements
+
+This project references and adapts parts of the code from [ChatTS](https://github.com/NetManAIOps/ChatTS).
+
 ## License
 
 This project is provided as-is for research and educational purposes.
