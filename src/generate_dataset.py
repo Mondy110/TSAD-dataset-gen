@@ -30,13 +30,13 @@ logger = logging.getLogger(__name__)
 # Constants and Configuration
 # ==============================================================================
 
-DEFAULT_SEQ_LEN_MIN = 1000
+DEFAULT_SEQ_LEN_MIN = 500
 DEFAULT_SEQ_LEN_MAX = 10000
 GEOMETRIC_DISTRIBUTION_P = 0.00025
 
 DEFAULT_NUM_SAMPLES = 1000
 DEFAULT_ANOMALY_RATIO = 0.5
-DEFAULT_NUM_WORKERS = 80  # None means use CPU count
+DEFAULT_NUM_WORKERS = None  # None means use CPU count
 
 
 def random_seq_len(low: int = DEFAULT_SEQ_LEN_MIN, high: int = DEFAULT_SEQ_LEN_MAX) -> int:
@@ -45,7 +45,7 @@ def random_seq_len(low: int = DEFAULT_SEQ_LEN_MIN, high: int = DEFAULT_SEQ_LEN_M
     
     Parameters
     ----------
-    low : int, default=100
+    low : int, default=500
         Minimum sequence length.
     high : int, default=10000
         Maximum sequence length.
