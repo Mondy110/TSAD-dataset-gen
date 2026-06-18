@@ -31,7 +31,7 @@ def generate_vetime_univariate(total_samples=100000):
         seq_len=None,               # 触发变长序列机制 (对应论文的 500-10000 变长要求)
         anomaly_sample_ratio=1.0,   # 保证所有样本都至少含有一个异常，为对比学习(AWCL)提供充足锚点
         is_multivariate=False,      # 单变量时序
-        use_attribute_set=False      # 必须设为 True，以随机融合尖峰、季节性反转、抖动等全部异常类型
+        use_attribute_set=True      # 必须设为 True，以随机融合尖峰、季节性反转、抖动等全部异常类型
     )
     
     # 一次性完整落盘
@@ -62,12 +62,12 @@ def generate_vetime_multivariate(total_samples=25000):
         seq_len=None,               
         anomaly_sample_ratio=1.0,
         is_multivariate=True,       # 开启多变量模式
-        num_features=8,            # 随机设置 8 个特征维度，模拟真实设备传感网络
+        num_features=4,            # 随机设置 8 个特征维度，模拟真实设备传感网络
         use_attribute_set=True
     )
     
     # 一次性完整落盘
-    save_path = f'vetime_dataset/multivariate/vetime_multi_train_all_{total_samples}.pkl'
+    save_path = f'vetime_dataset/multivariate/vetime_multi_train_all-{total_samples}.pkl'
     print(f"💾 正在将数据写入硬盘，请稍候...")
     with open(save_path, 'wb') as f:
         pickle.dump(dataset_multi, f)
@@ -82,9 +82,9 @@ if __name__ == "__main__":
     # =========================================================================
     
     # 执行单变量生成（默认 100,000 个样本，约占 20G~32G 内存）
-    generate_vetime_univariate(total_samples=150000)
+    # generate_vetime_univariate(total_samples=150000)
     
     # 执行多变量生成（默认 25,000 个样本，约占 50G~80G 内存，若需启用请取消下方注释）
-    # generate_vetime_multivariate(total_samples=10000)
+    generate_vetime_multivariate(total_samples=3000)
     
     print("🎉 VETime 论文规模数据集一次性生成完毕！")

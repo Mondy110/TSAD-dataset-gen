@@ -79,8 +79,8 @@ ALL_ATTRIBUTE_SET = {
         #   - low frequency: 周期 100-1500 个时间点（或根据seq_len动态计算）
         "frequency": {
             "high frequency": 0.3,     # 高频（短周期，波动频繁）
-            "moderate frequency": 0.3, # 中频（中等周期）
-            "low frequency": 0.4       # 低频（长周期，波动稀疏）
+            "moderate frequency": 0.4, # 中频（中等周期）
+            "low frequency": 0.3       # 低频（长周期，波动稀疏）
         },
 
         # ---------------------------------------------------------------------
@@ -90,10 +90,10 @@ ALL_ATTRIBUTE_SET = {
         # 数值: 选择概率，所有概率之和为1.0
         # 注意: 当存在周期性波动时，系统会自动重新选择低噪声类型以保证周期性可见
         "noise": {
-            "low noise": 0.25,        # 低噪声（轻微扰动）
-            "moderate noise": 0.25,   # 中等噪声（适度扰动）
-            "high noise": 0.25,       # 高噪声（强烈扰动）
-            "almost no noise": 0.25,  # 几乎无噪声（纯净信号）
+            "low noise": 0.1,        # 低噪声（轻微扰动）
+            "moderate noise": 0.35,   # 中等噪声（适度扰动）
+            "high noise": 0.45,       # 高噪声（强烈扰动）
+            "almost no noise": 0.1,  # 几乎无噪声（纯净信号）
         }
     },
 
@@ -172,19 +172,19 @@ ALL_ATTRIBUTE_SET = {
     # 数值: 权重（非概率），数值越大越容易被选中
     "change": {
         # 尖峰类异常
-        "shake": 4,                    # 抖动（短时间内小幅波动）
+        "shake": 0,                    # 抖动（短时间内小幅波动）
         "upward spike": 12,            # 向上尖峰（瞬时突增，最常见的异常类型之一）
         "downward spike": 10,          # 向下尖峰（瞬时突降）
         "continuous upward spike": 4,  # 连续向上尖峰（多次递增尖峰）
-        "continuous downward spike": 2, # 连续向下尖峰（多次递减尖峰）
+        "continuous downward spike": 4, # 连续向下尖峰（多次递减尖峰）
 
         # 凸起类异常
-        "upward convex": 2,            # 向上凸起（平滑的上升后下降）
-        "downward convex": 2,          # 向下凹陷（平滑的下降后上升）
+        "upward convex": 4,            # 向上凸起（平滑的上升后下降）
+        "downward convex": 4,          # 向下凹陷（平滑的下降后上升）
 
         # 突变类异常
-        "sudden increase": 2,          # 突然增加（阶跃上升）
-        "sudden decrease": 2,          # 突然减少（阶跃下降）
+        "sudden increase": 4,          # 突然增加（阶跃上升）
+        "sudden decrease": 4,          # 突然减少（阶跃下降）
 
         # 渐变类异常（上升后下降或下降后上升）
         "rapid rise followed by slow decline": 2,   # 快升慢降
