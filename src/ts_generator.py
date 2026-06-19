@@ -519,16 +519,16 @@ def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
         noise = np.random.normal(0, std, seq_len)
         attribute_pool["noise"]["std"] = round(std, 3)
         attribute_pool["noise"]["detail"] = (
-            f"The overall noise standard deviation is around {std:.2f}, "
-            "very small compared to the overall change of the curve. "
-            "The curve is overall smooth with almost no noise."
+            f"整体噪声标准差约为{std:.2f}，"
+            "与曲线的整体变化相比非常小。"
+            "曲线整体平滑，几乎没有噪声。"
         )
     elif noise_level == "low noise":
         std = 0.01 * overall_amplitude
         noise = np.random.normal(0, std, seq_len)
         attribute_pool["noise"]["std"] = round(std, 3)
         attribute_pool["noise"]["detail"] = (
-            f"There is low random noise with standard deviation {std:.2f}."
+            f"存在低水平随机噪声，标准差为{std:.2f}。"
         )
     elif noise_level in ["moderate noise", "high noise"]:
         if noise_level == "moderate noise":
@@ -548,14 +548,14 @@ def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
             noise += np.random.normal(0, 0.01 * overall_amplitude, seq_len)
             std = round(float(np.std(noise)), 3)
             attribute_pool["noise"]["detail"] = (
-                "There is an irregular fluctuating noise, indicating a noisy curve: "
+                "存在不规则的波动噪声，表明曲线嘈杂："
             )
         else:
             std = base_std
             noise = np.random.normal(0, std, seq_len)
             attribute_pool["noise"]["detail"] = (
-                f"There is random noise with base standard deviation {std:.2f}, "
-                f"indicating {noise_level}: "
+                f"存在随机噪声，基础标准差为{std:.2f}，"
+                f"表明{noise_level}："
             )
 
         # 为 "moderate noise" 和 "high noise" 应用噪音片段
@@ -573,13 +573,13 @@ def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
                 "position_end": noise_end,
                 "amplitude": round(segment_std, 2),
                 "description": (
-                    f"the noise std is {segment_std:.2f} "
-                    f"between point {noise_start} and point {noise_end}"
+                    f"噪声标准差为{segment_std:.2f}，"
+                    f"位于第{noise_start}点到第{noise_end}点之间"
                 )
             })
             attribute_pool["noise"]["detail"] += (
-                f"the noise std is {segment_std:.2f} "
-                f"between point {noise_start} and point {noise_end}, "
+                f"噪声标准差为{segment_std:.2f}，"
+                f"位于第{noise_start}点到第{noise_end}点之间，"
             )
         attribute_pool["noise"]["detail"] = attribute_pool["noise"]["detail"][:-2] + ". "
     else:
@@ -589,9 +589,9 @@ def generate_noise(attribute_pool, y, overall_amplitude_, seq_len):
     attribute_pool["background_periodic_noise_modulation"] = modulation_metadata
     if modulation_metadata["enabled"]:
         attribute_pool["noise"]["detail"] += (
-            f" A periodic noise modulation repeats every {modulation_metadata['period']} points, "
-            f"affecting {modulation_metadata['segment_length']} points per cycle "
-            f"with multiplier {modulation_metadata['multiplier']:.2f}."
+            f"周期性噪声调制每{modulation_metadata['period']}个点重复一次，"
+            f"每个周期影响{modulation_metadata['segment_length']}个点，"
+            f"倍数为{modulation_metadata['multiplier']:.2f}。"
         )
     else:
         attribute_pool["background_periodic_noise_modulation"] = {
@@ -848,233 +848,590 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
             # Generate anomaly waveform for the entire cycle, apply to subinterval
             if anomaly_type == "waveform_change" and wave_type == 'sin':
                 anomaly_wave_type = random.choice(["square", "triangle"])
-                anomaly_wave, _ = generate_seasonal_wave(
-                    period, [cur_amp], [0, segment_length], segment_length, anomaly_wave_type
+                
+                # 【修复核心 1】：参数解绑与真正的全局时间对齐
+                # 不要传入 anomaly_params_dict，让底层的方波/三角波自动生成自己需要的专属参数 (start, duration)
+                # 生成长度直接给到 end，这样新波形底层的 t 就会和全局时间的 t 完美一致，实现绝对的相位对齐
+                anomaly_wave_full, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, end], end, anomaly_wave_type
                 )
-                anomaly_details = f"A seasonal waveform change anomaly, with the sine wave transformed to a {anomaly_wave_type} wave in the subinterval"
+                
+                # 【修复核心 2】：精准截取异常窗口
+                # 从生成的完整波形中，只抠出我们需要的那个时间段
+                anomaly_wave = anomaly_wave_full[start:end]
+                
+                # 【修复核心 3】：无缝缝合 (Cross-fading)
+                # 消除正弦波和方波交接处的任何垂直断层
+                fade_len = max(int(segment_length * 0.1), 3)
+                if segment_length > fade_len * 2:
+                    fade_in = np.linspace(0.0, 1.0, fade_len)
+                    fade_out = np.linspace(1.0, 0.0, fade_len)
+                    
+                    # 左边界：正弦波平滑退场，方波/三角波平滑进场
+                    anomaly_wave[:fade_len] = (normal_wave[start : start + fade_len] * fade_out) + \
+                                              (anomaly_wave[:fade_len] * fade_in)
+                                              
+                    # 右边界：方波/三角波平滑退场，正弦波平滑回归
+                    anomaly_wave[-fade_len:] = (normal_wave[end - fade_len : end] * fade_in) + \
+                                               (anomaly_wave[-fade_len:] * fade_out)
+                                               
+                anomaly_details = f"季节性波形变化异常，使用边界交叉淡入淡出无缝将正弦波变形为{anomaly_wave_type}波"
 
             elif anomaly_type == "frequency_change":
-                anomaly_period = rand_union(0.2, 0.6, 1.5, 3.0) * period
-                anomaly_wave, _ = generate_seasonal_wave(
-                    anomaly_period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                )
-                anomaly_details = f"A seasonal period change anomaly, with the period adjusted to {anomaly_period:.1f} in the subinterval"
+                # scale_factor 代表周期的缩放倍数
+                # < 1: 周期变短，频率变高 (被压缩)
+                # > 1: 周期变长，频率变低 (被拉伸)
+                scale_factor = rand_union(0.2, 0.6, 1.5, 3.0)
+                
+                # 1. 计算我们需要从原波形中“借”多长的数据
+                source_len = int(segment_length / scale_factor)
+                
+                # 安全保护：如果需要借的数据超出了正常波形的结尾，就截断它
+                available_len = len(normal_wave) - start
+                if source_len > available_len:
+                    source_len = available_len
+                    
+                # 2. 从正常波形中提取源片段
+                # 【关键点】：强制从 start 开始提取，保证左边界绝对连续！
+                source_segment = normal_wave[start : start + source_len]
+                
+                # 3. 时间扭曲 (Time Warping)：利用插值将 source_segment 挤压/拉伸到 segment_length 长度
+                original_time = np.linspace(0, 1, source_len)
+                target_time = np.linspace(0, 1, segment_length)
+                anomaly_wave = np.interp(target_time, original_time, source_segment)
+                
+                # 4. 右边界保护 (Cross-fading 淡出融合)
+                # 左边界已经完美衔接，但右边界在挤压/拉伸后大概率对不上。
+                # 我们拿出最后 10% 的长度做一个平滑的淡出融合，消除右侧的断崖
+                fade_len = max(int(segment_length * 0.1), 3)
+                if segment_length > fade_len * 2:
+                    fade_out = np.linspace(1.0, 0.0, fade_len)
+                    fade_in = np.linspace(0.0, 1.0, fade_len)
+                    
+                    # 将异常波形的尾部与原来正常波形的尾部进行渐变融合
+                    anomaly_wave[-fade_len:] = (anomaly_wave[-fade_len:] * fade_out) + \
+                                               (normal_wave[end - fade_len : end] * fade_in)
+                
+                anomaly_details = f"连续频率变化异常，以{scale_factor:.2f}倍时间扭曲信号，相位完美对齐"
 
             elif anomaly_type == "phase_shift" and wave_type == 'sin':
-                phase_shift = random.uniform(0, 2 * np.pi)
-                while abs(phase_shift) < 0.5 or abs(phase_shift - 2 * np.pi) < 0.5:  # Ensure at least 0.5 radian change
-                    phase_shift = random.uniform(0, 2 * np.pi)
-                for harmonic in anomaly_params_dict['harmonics']:
-                    harmonic['phase'] += phase_shift
-                anomaly_wave, _ = generate_seasonal_wave(
-                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                )
-                anomaly_details = f"A seasonal phase shift anomaly, with a shift of {phase_shift:.2f} radians applied in the subinterval"
+                # 1. 决定时间轴的滑动比例（避开 0 和 1 这种没有变化的整数周期）
+                # 我们选择让波形滑动 0.3 到 0.7 个周期的时间，错位感最强烈
+                shift_fraction = random.uniform(0.3, 0.7)
+                
+                # 转化为具体的数据点个数
+                shift_points = int(period * shift_fraction)
+                
+                # 2. 从原本完美的正常背景中提取这部分波形
+                original_segment = normal_wave[start:end]
+                
+                # 3. 核心物理重构：时间轴滑动 (Rolling)
+                # 这就像是在转动一个密码锁的滚轮，波形的结构被100%保留，仅仅是发生了错位
+                anomaly_wave = np.roll(original_segment, shift_points)
+                
+                # 4. 消除断崖：首尾交叉渐变缝合 (Cross-fading)
+                # 让时间滑动的突兀感变成一个“快速但平滑的过渡”
+                fade_len = max(int(segment_length * 0.1), 3)
+                if segment_length > fade_len * 2:
+                    fade_in = np.linspace(0.0, 1.0, fade_len)
+                    fade_out = np.linspace(1.0, 0.0, fade_len)
+                    
+                    # 左侧边缘缝合：原来的正常轨迹平滑淡出，错位的轨迹平滑淡入
+                    anomaly_wave[:fade_len] = (normal_wave[start : start + fade_len] * fade_out) + \
+                                              (anomaly_wave[:fade_len] * fade_in)
+                                              
+                    # 右侧边缘缝合：错位的轨迹平滑淡出，让位给未来的正常轨迹
+                    anomaly_wave[-fade_len:] = (normal_wave[end - fade_len : end] * fade_in) + \
+                                               (anomaly_wave[-fade_len:] * fade_out)
+                
+                anomaly_details = f"严格结构保持的相位移异常，将时间轴滚动{shift_fraction:.2f}个周期，边界交叉淡入淡出"
 
             elif anomaly_type == "add_harmonic" and wave_type == 'sin':
+                # 保持原有的保护机制：防止谐波加得太多导致程序崩溃
                 if len(anomaly_params_dict['harmonics']) < max(1, min(int(period) // 6, 10)):
-                    new_harmonic = {
-                        'phase': random.uniform(0, 2 * np.pi),
-                        'amp_mod_depth': random.uniform(0, 0.05),
-                        'mod_freq_factor': random.uniform(1, 3),
-                        'mod_phase': random.uniform(0, 2 * np.pi)
-                    }
-                    anomaly_params_dict['harmonics'].append(new_harmonic)
-                    anomaly_params_dict['num_harmonics'] += 1
+                    
+                    # 1. 第一步：先老老实实生出原本该有的“正常波形”段
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = "A seasonal harmonic addition anomaly, with an additional harmonic introduced in the subinterval"
+                    
+                    # 2. 第二步：强行注入一个破坏性的异常谐波（非整数倍频）
+                    current_num_harmonics = anomaly_params_dict.get('num_harmonics', 1)
+                    
+                    # 生成真实的机械故障特征：非整数倍的拍频 (例如基频的 1.2 到 3.8 倍之间)
+                    abnormal_n = current_num_harmonics + random.uniform(1.2, 3.8) 
+                    abnormal_phase = random.uniform(0, 2 * np.pi)
+                    
+                    # 给予足够“撕裂”背景底噪的振幅 (绝对不除以 n，直接给到基波的 40%~70%)
+                    abnormal_amp = cur_amp * random.uniform(0.4, 0.7) 
+                    
+                    # 3. 第三步：生成异常频段并叠加
+                    # 创建与当前片段等长的时间轴
+                    t_abnormal = np.linspace(1, segment_length, segment_length)
+                    
+                    # 【关键细节】：为了防止异常在开始和结束时突然“断崖式”出现，引入平滑的汉宁窗包络
+                    envelope = np.hanning(segment_length)
+                    
+                    # 将这个破坏性的非整数倍高频波，强行叠加到原本正常的波形上
+                    anomaly_wave += abnormal_amp * np.sin(2 * np.pi * (1/period) * abnormal_n * t_abnormal + abnormal_phase) * envelope
+                    
+                    # 4. 第四步：更新配置字典（为了保证后续代码不报错，象征性地记录一下）
+                    anomaly_params_dict['num_harmonics'] += 1
+                    new_harmonic = {
+                        'phase': abnormal_phase,
+                        'amp_mod_depth': 0.0,
+                        'mod_freq_factor': 1.0,
+                        'mod_phase': 0.0
+                    }
+                    anomaly_params_dict['harmonics'].append(new_harmonic)
+                    
+                    anomaly_details = f"高能非整数谐波添加异常（频率倍数：{abnormal_n:.2f}，振幅比：{abnormal_amp/cur_amp:.2f}），使用汉宁包络"
                 else:
+                    # 如果谐波已经多到加不进去了，就保持原样
                     anomaly_wave = normal_wave[start:end]
                     anomaly_details = "An attempted seasonal harmonic addition anomaly, with no change due to the maximum harmonic count being reached"
 
             elif anomaly_type == "remove_harmonic" and wave_type == 'sin':
-                if len(anomaly_params_dict['harmonics']) > 1:
-                    # Prioritize removing lower-order harmonics (which have higher amplitude 1/n)
-                    # Pick from the first min(3, len) harmonics
-                    limit = min(3, len(anomaly_params_dict['harmonics']))
-                    remove_idx = random.randint(0, limit - 1)
-                    
-                    del anomaly_params_dict['harmonics'][remove_idx]
-                    anomaly_params_dict['num_harmonics'] -= 1
-                    anomaly_wave, _ = generate_seasonal_wave(
+                if len(anomaly_params_dict['harmonics']) > 0:
+                    # 1. 先生出完整、正常的片段（保留所有交响乐器的声音）
+                    wave_normal, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = "A seasonal harmonic removal anomaly, with a significant harmonic omitted in the subinterval"
+                    
+                    # 2. 精准打击：绝不碰运气，只剔除能量最大、最显眼的那个谐波（索引为 0）
+                    removed_harmonic = anomaly_params_dict['harmonics'].pop(0)
+                    anomaly_params_dict['num_harmonics'] -= 1
+                    
+                    # 3. 生成残缺的波形（失去了主谐波的病态声音）
+                    wave_abnormal, _ = generate_seasonal_wave(
+                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                    )
+                    
+                    # 4. 物理级平滑过渡：交叉淡入淡出 (Cross-fade)
+                    # 真实世界中频率的消失是由于阻尼衰减，是一个渐变的过程
+                    # hanning 窗在两端是 0，中间是 1
+                    envelope = np.hanning(segment_length)
+                    
+                    # 魔法发生的地方：两端保留正常波形，中间平滑过渡到异常波形，然后再平滑恢复正常
+                    anomaly_wave = wave_normal * (1 - envelope) + wave_abnormal * envelope
+                    
+                    anomaly_details = "A physical harmonic suppression anomaly, smoothly fading out the most energetic harmonic using a Hanning window cross-fade."
                 else:
+                    # 如果没有多余的谐波可删，就保持原样
                     anomaly_wave = normal_wave[start:end]
-                    anomaly_details = "An attempted seasonal harmonic removal anomaly, with no change as only one harmonic remains"
+                    anomaly_details = "An attempted seasonal harmonic removal anomaly, with no change as no extra harmonics remain."
 
             elif anomaly_type == "modify_harmonic_phase" and wave_type == 'sin':
-                if anomaly_params_dict['harmonics']:
-                    harmonic = random.choice(anomaly_params_dict['harmonics'])
-                    original_phase = harmonic['phase']
-                    harmonic['phase'] = random.uniform(0, 2 * np.pi)
-                    while abs(harmonic['phase'] - original_phase) < 1.5:
-                        harmonic['phase'] = random.uniform(0, 2 * np.pi)
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal harmonic phase anomaly, with the phase of a harmonic altered in the subinterval"
+                # 1. 先生出一段完整、完美的交响乐（基础波形）
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                
+                # 2. 制造真实的全局“相位跃变/信号骨折 (Phase Jump)”
+                t = np.arange(segment_length)
+                
+                # 随机选择在异常片段的中段位置发生“断裂”
+                break_point = int(segment_length * random.uniform(0.3, 0.7))
+                
+                # 设定强烈的相位平移量（最好是接近半个周期 180度/π，这样的“骨折”错位感最强）
+                # 平移量在 1/3 到 2/3 个周期之间
+                phase_shift_steps = period * random.uniform(0.33, 0.66)
+                
+                # 3. 构造“骨折”的时间轴
+                distorted_t = np.copy(t)
+                # 让断点之后的时间轴瞬间暴增一个偏移量，强行跳过一段波形
+                distorted_t[break_point:] += phase_shift_steps
+                
+                # 4. 重新采音（强行拼接）
+                # 此时在 break_point 处，波形会出现一个极其尖锐的不连续断口
+                anomaly_wave = np.interp(distorted_t, t, anomaly_wave)
+                
+                # 5. 【点睛之笔：物理真实感】
+                # 在真实的电路或机械系统中，发生瞬间相位反转时，一定会伴随着高频的“电气毛刺 (Ringing Effect)”或震荡
+                # 我们在断点处注入一个快速衰减的局部震荡波
+                ringing_length = min(15, segment_length - break_point)
+                if ringing_length > 0:
+                    # 生成一个振幅为基波 30%、极速衰减的高频毛刺
+                    ringing = np.exp(-np.arange(ringing_length) * 0.4) * np.sin(np.arange(ringing_length) * np.pi) * (cur_amp * 0.3)
+                    anomaly_wave[break_point:break_point+ringing_length] += ringing
+                
+                anomaly_details = f"全局相位跳变异常，在第{break_point}步断裂波形，相位偏移{phase_shift_steps:.1f}步，跳变后出现振铃效应"
 
             elif anomaly_type == "modify_harmonic_amp_mod" and wave_type == 'sin':
-                if anomaly_params_dict['harmonics']:
-                    harmonic = random.choice(anomaly_params_dict['harmonics'])
-                    original_amp_mod_depth = harmonic['amp_mod_depth']
-                    # Significantly increase modulation depth to make it visible (0.2 to 0.5)
-                    harmonic['amp_mod_depth'] = random.uniform(0.2, 0.5)
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal harmonic amplitude modulation anomaly, with the modulation depth of a harmonic adjusted in the subinterval"
-
+                # 1. 先生出原本完美、正常的整段波形（包含了基波和所有谐波的完整交响乐）
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                
+                # 2. 制造真实的“振幅调制 (AM)”异常，直接作用于全局！
+                # 设定调制的深度：0.5 到 0.9（意味着波形最细的地方，振幅会被强行压缩掉 50% 到 90%！）
+                mod_depth = random.uniform(0.5, 0.9)
+                
+                # 设定调制的频率：创造出肉眼可见的"鼓包"（拍频效应）
+                # 鼓包的周期设为这段异常长度的 1/2 到 1/4 左右，这样这段异常里会出现 2 到 4 个明显的“糖果状”收缩
+                mod_period = segment_length / random.uniform(2.0, 4.0)
+                t_mod = np.arange(segment_length)
+                
+                # 3. 生成调制包络 (Modulation Envelope)
+                # 使用 np.sin()**2 构造一个在 1 和 (1 - mod_depth) 之间震荡的包络线
+                envelope = 1.0 - mod_depth * np.sin(np.pi * t_mod / mod_period)**2
+                
+                # 4. 【核心动作】：用包络线去“掐”正常的波形
+                anomaly_wave = anomaly_wave * envelope
+                
+                anomaly_details = f"严重全局振幅调制异常，调制深度{mod_depth:.2f}，视觉上将波形挤压成纺锤形"
+            
             elif anomaly_type == "modify_harmonic_mod_freq" and wave_type == 'sin':
-                if anomaly_params_dict['harmonics']:
-                    harmonic = random.choice(anomaly_params_dict['harmonics'])
-                    
-                    # Ensure modulation is visible
-                    harmonic['amp_mod_depth'] = random.uniform(0.3, 0.6)
-                    
-                    original_mod_freq_factor = harmonic['mod_freq_factor']
-                    harmonic['mod_freq_factor'] = random.uniform(1, 3)
-                    while abs(harmonic['mod_freq_factor'] - original_mod_freq_factor) < 0.5:
-                        harmonic['mod_freq_factor'] = random.uniform(1, 3)
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal harmonic modulation frequency anomaly, with the modulation frequency factor of a harmonic changed in the subinterval"
+                # 1. 第一步：先老老实实生出完美的整段正常交响乐（基础波形）
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                
+                # 2. 第二步：制造真实的全局频率调制（FM）——“手风琴效应”
+                t = np.arange(segment_length)
+                
+                # 调制周期参数：让波形在这段异常期间内，经历 2 到 5 次的“挤压-拉伸”循环
+                mod_cycles = random.uniform(2.0, 5.0)
+                
+                # 时间轴最大扭曲量：决定了波形被拉扯的严重程度
+                # 设为基础周期的 15% 到 35%，能够产生极其明显的局部变密和变疏的视觉效果
+                max_time_shift = period * random.uniform(0.15, 0.35)
+                
+                # 引入汉宁窗作为包络线，让这种频率失常“悄悄开始，中间达到顶峰，最后平滑恢复”
+                envelope = np.hanning(segment_length)
+                
+                # 3. 第三步：构造扭曲后的时间轴
+                # 原本时间是匀速流逝的，现在加上了一个震荡的、带包络的偏移量
+                time_distortion = max_time_shift * np.sin(2 * np.pi * mod_cycles * t / segment_length) * envelope
+                distorted_t = t + time_distortion
+                
+                # 4. 第四步：重新“采音”（核心魔法）
+                # 使用 np.interp (线性插值)，根据这个忽快忽慢的新时间轴，去原本完美的波形里提取数据
+                # 这样就能把均匀的波形变成极其真实的“手风琴”形态！
+                anomaly_wave = np.interp(distorted_t, t, anomaly_wave)
+                
+                anomaly_details = f"全局频率调制异常（手风琴效应），导致动态相位/频率偏移高达{max_time_shift:.1f}个时间步"
 
             elif anomaly_type == "modify_harmonic_mod_phase" and wave_type == 'sin':
-                if anomaly_params_dict['harmonics']:
-                    harmonic = random.choice(anomaly_params_dict['harmonics'])
-                    
-                    # Ensure modulation is visible
-                    harmonic['amp_mod_depth'] = random.uniform(0.3, 0.6)
-                    
-                    original_mod_phase = harmonic['mod_phase']
-                    harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
-                    while abs(harmonic['mod_phase'] - original_mod_phase) < 0.1:
-                        harmonic['mod_phase'] = random.uniform(0, 2 * np.pi)
-                    anomaly_wave, _ = generate_seasonal_wave(
-                        period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
-                    )
-                    anomaly_details = "A seasonal harmonic modulation phase anomaly, with the modulation phase of a harmonic modified in the subinterval"
+                # 1. 先生出原本完美同步的基础波形
+                anomaly_wave, _ = generate_seasonal_wave(
+                    period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
+                )
+                
+                # 2. 制造真实的“相位滑移 / 失步 (Phase Slip)”异常
+                t = np.arange(segment_length)
+                
+                # 设定相位错位量：强行让波形平移 1/4 到 1/2 个周期，制造出明显的波峰波谷错乱
+                phase_shift_amount = period * random.uniform(0.25, 0.5) 
+                
+                # 3. 构造“极速跃迁”过程
+                # 真实的物理失步不是瞬间完成的，而是有一个极短暂的“卡顿-重连”过程
+                # 我们用 Sigmoid 函数来模拟这个跃迁过程，让失步发生在这段数据的正中间
+                mid_point = segment_length / 2
+                steepness = 0.5  # 跃迁陡峭度，越大代表卡顿越突然
+                transition = 1 / (1 + np.exp(-steepness * (t - mid_point)))
+                
+                # 动态时间轴：前半段正常时间，中间经历时间轴的断层撕裂，后半段带着固定的相位差继续运行
+                distorted_t = t + phase_shift_amount * transition
+                
+                # 4. 重新采音 (重采样)
+                anomaly_wave = np.interp(distorted_t, t, anomaly_wave)
+                
+                # 5. 【物理细节】：失步瞬间通常伴随着能量耗散（比如电机卡顿时的转速微跌）
+                # 我们在跃迁中心加一个极小的局部包络“凹陷”，让这个异常的质感拉满
+                dip_envelope = 1.0 - 0.3 * np.exp(-0.05 * (t - mid_point)**2)
+                anomaly_wave *= dip_envelope
+                
+                anomaly_details = f"全局相位滑移异常，导致突然的同步丢失，波形偏移{phase_shift_amount:.1f}个时间步，伴随能量下降"
 
             elif anomaly_type == "pulse_shift" and wave_type in ['square', 'triangle']:
-                shift = rand_union(-0.3, -0.1, 0.1, 0.3)
+                # 【核心修改】：废弃原来的小幅平移 (-0.3~-0.1, 0.1~0.3)
+                # 强制让它平移将近半个周期（0.4 到 0.6），这在物理上叫做“相位反转”
+                # 这样可以 100% 保证原本的波峰移到了波谷区，原本的波谷被波峰填满，杜绝重叠陷阱。
+                shift_magnitude = random.uniform(0.4, 0.6)
+                direction = random.choice([-1, 1])
+                shift = shift_magnitude * direction
+                
                 anomaly_params_dict['start'] = (anomaly_params_dict['start'] + shift) % 1
+                
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = f"A seasonal pulse shift anomaly, with the pulse starting point shifted by {shift:.2f} in the subinterval"
+                
+                anomaly_details = f"季节性脉冲移位异常，深度偏移相位{shift:.2f}，强力打破节奏"
 
             elif anomaly_type == "pulse_width_modulation" and wave_type in ['square', 'triangle']:
-                scale = rand_union(0.5, 0.8, 1.4, 2.0)
-                new_duration = anomaly_params_dict['duration'] * scale
-                max_duration = 1 - anomaly_params_dict['start']
-                anomaly_params_dict['duration'] = min(new_duration, max_duration)
+                original_duration = anomaly_params_dict['duration']
+
+                # 抛弃温和的微调，50% 概率变成“极窄的针”，50% 概率变成“极宽的砖”
+                if random.random() > 0.5:
+                    # 策略 A：极端压缩（占空比降到极低）
+                    # 强制压缩到原宽度的 10% 到 20%
+                    new_duration = original_duration * random.uniform(0.1, 0.2)
+                    # 设置底线，防止宽度变成 0 导致信号完全消失
+                    new_duration = max(new_duration, 0.02)
+                    scale_desc = "extremely compressed into a needle"
+                else:
+                    # 策略 B：极端膨胀（占空比极高）
+                    # 不管原来多宽，强制让它占满整个周期的 70% 到 90%
+                    new_duration = random.uniform(0.7, 0.9)
+                    
+                    # 【防撞墙设计】：为了防止新宽度超出周期边界（1.0）被截断
+                    # 我们强行把它的起始位置（start）往前移，让它能完整地“躺”在这个周期里
+                    anomaly_params_dict['start'] = random.uniform(0.0, 1.0 - new_duration)
+                    scale_desc = "extremely expanded into a massive block"
+
+                anomaly_params_dict['duration'] = new_duration
+
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = f"A seasonal pulse width anomaly, with the pulse width scaled by a factor of {scale:.2f} in the subinterval"
+                
+                anomaly_details = f"季节性脉冲宽度异常，动态{scale_desc}，新持续时间为{new_duration:.2f}，强力打破占空比"
 
             elif anomaly_type == "family_change" and wave_type == 'wavelet':
-                all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
-                current_families = [comp['family'] for comp in anomaly_params_dict['wavelet_components']]
-                new_family = random.choice([f for f in all_wavelet_families if f not in current_families] or all_wavelet_families)
-                for comp in anomaly_params_dict['wavelet_components']:
-                    comp['family'] = new_family
+                # 【核心改造 1】：划清界限，定义“平滑派”和“刺头派”
+                sharp_families = ['haar', 'db2', 'sym2']
+                smooth_families = ['db4', 'sym5', 'coif1', 'coif3', 'bior1.3', 'dmey']
+                
+                # 【核心改造 2】：不要同化所有人！随机挑选“一个”组件作为突变目标
+                target_comp = random.choice(anomaly_params_dict['wavelet_components'])
+                old_family = target_comp['family']
+                
+                # 【核心改造 3】：强制跨界突变，制造不可忽视的形态反差
+                if old_family in sharp_families:
+                    new_family = random.choice(smooth_families)
+                else:
+                    new_family = random.choice(sharp_families)
+                    
+                # 只改变这一个目标组件的家族属性
+                target_comp['family'] = new_family
+                
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = f"A seasonal wavelet family anomaly, with the wavelet family changed to {new_family} in the subinterval"
+                
+                anomaly_details = f"季节性小波族异常，有意将一个'{old_family}'分量突变为对比鲜明的'{new_family}'，在不破坏整体频率复杂性的情况下创建结构不协和"
 
             elif anomaly_type == "scale_change" and wave_type == 'wavelet':
+                # 【核心改造 1】：在循环外部定义“唯一的”全局尺度缩放因子
+                # < 1: 所有小波变瘦（高频化）；> 1: 所有小波变胖（低频化）
+                global_scale = rand_union(0.5, 0.8, 1.4, 2.0)
+                
+                # 【核心改造 2】：将同一个缩放比例平等地施加给所有组件，完美保留波的相对形态
                 for comp in anomaly_params_dict['wavelet_components']:
                     for wp in comp['wavelets']:
-                        original_s = wp['s']
-                        wp['s'] *= rand_union(0.5, 0.8, 1.4, 2.0)
-                        while abs(wp['s'] - original_s) < 0.2 * original_s:
-                            wp['s'] = original_s * rand_union(0.5, 0.8, 1.4, 2.0)
+                        wp['s'] *= global_scale
+                        
+                # 按照新的参数生成畸变后的波形
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = "A seasonal wavelet scale anomaly, with the scales of wavelets modified in the subinterval"
+                
+                # 【核心改造 3】：抹平断崖 (Cross-fading 交叉渐变)
+                # 强制缝合畸变波形与正常波形的边界
+                fade_len = max(int(segment_length * 0.1), 3)
+                if segment_length > fade_len * 2:
+                    fade_in = np.linspace(0.0, 1.0, fade_len)
+                    fade_out = np.linspace(1.0, 0.0, fade_len)
+                    
+                    # 左边界：原来的波形平滑退场，畸变的波形平滑进场
+                    anomaly_wave[:fade_len] = (normal_wave[start : start + fade_len] * fade_out) + \
+                                              (anomaly_wave[:fade_len] * fade_in)
+                    # 右边界：畸变的波形平滑退场，让位给原有的波形
+                    anomaly_wave[-fade_len:] = (normal_wave[end - fade_len : end] * fade_in) + \
+                                               (anomaly_wave[-fade_len:] * fade_out)
+                                               
+                # 记录具体的畸变方向，方便排查
+                scale_desc = "compressed (thinner/higher-freq)" if global_scale < 1 else "stretched (fatter/lower-freq)"
+                anomaly_details = f"季节性小波尺度异常，全局均匀{scale_desc}，缩放因子为{global_scale:.2f}，边界交叉淡入淡出"
 
             elif anomaly_type == "shift_change" and wave_type == 'wavelet':
+                # 【核心改造 1】：在循环外部定义统一的平移比例
+                # 我们希望波形至少平移 20% 到 50% 的周期，以产生足够的视觉错位
+                shift_fraction = random.uniform(0.2, 0.5)
+                direction = random.choice([-1, 1])
+                global_tau_shift = shift_fraction * period * direction
+                
+                # 【核心改造 2】：让所有小波组件“同进同退”，严格保持内部形态不散架
                 for comp in anomaly_params_dict['wavelet_components']:
                     for wp in comp['wavelets']:
-                        original_tau = wp['tau']
-                        wp['tau'] = (wp['tau'] + random.uniform(-period/4, period/4)) % period
-                        while abs(wp['tau'] - original_tau) < 0.2 * period:
-                            wp['tau'] = (original_tau + random.uniform(-period/4, period/4)) % period
+                        wp['tau'] = (wp['tau'] + global_tau_shift) % period
+                        
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = "A seasonal wavelet shift anomaly, with the shifts of wavelets altered in the subinterval"
+                
+                # 【核心改造 3】：交叉渐变 (Cross-fading) 抹平边界断崖
+                fade_len = max(int(segment_length * 0.1), 3)
+                if segment_length > fade_len * 2:
+                    fade_in = np.linspace(0.0, 1.0, fade_len)
+                    fade_out = np.linspace(1.0, 0.0, fade_len)
+                    
+                    # 左侧缝合：原本的正常波形淡出，平移后的波形淡入
+                    anomaly_wave[:fade_len] = (normal_wave[start : start + fade_len] * fade_out) + \
+                                              (anomaly_wave[:fade_len] * fade_in)
+                    # 右侧缝合：平移后的波形淡出，未来的正常波形淡入
+                    anomaly_wave[-fade_len:] = (normal_wave[end - fade_len : end] * fade_in) + \
+                                               (anomaly_wave[-fade_len:] * fade_out)
+                                               
+                anomaly_details = f"严格结构保持的小波移位异常，全局偏移所有分量的tau值{shift_fraction:.2f}个周期，边界交叉淡入淡出"
 
             elif anomaly_type == "amplitude_change" and wave_type == 'wavelet':
+                # 【核心改造 1】：在循环外部，提前决定全局的缩放比例
+                # 去掉了过于极端的 3.0，保持在合理的工业波动范围内
+                global_scale = rand_union(0.3, 0.7, 1.3, 2.5)
+                
+                # 【核心改造 2】：将同一个 scale 应用于所有子组件，保持波的形态不被撕裂
                 for comp in anomaly_params_dict['wavelet_components']:
                     for wp in comp['wavelets']:
-                        original_A = wp['A']
-                        wp['A'] *= rand_union(0.2, 0.6, 1.5, 3.0)
-                        while abs(wp['A'] - original_A) < 0.2 * original_A:
-                            wp['A'] = original_A * rand_union(0.2, 0.6, 1.5, 3.0)
+                        wp['A'] *= global_scale
+                        
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = "A seasonal wavelet amplitude anomaly, with the amplitudes of wavelets adjusted in the subinterval"
+                
+                # 记录具体的缩放比例，方便后续排查
+                scale_type = "amplified" if global_scale > 1 else "attenuated"
+                anomaly_details = f"季节性小波振幅异常，全局均匀{scale_type}，缩放因子为{global_scale:.2f}，保持波形形态"
 
             elif anomaly_type == "add_wavelet" and wave_type == 'wavelet':
-                all_wavelet_families = ['db2', 'db4', 'sym2', 'sym5', 'coif1', 'coif3', 'haar', 'bior1.3', 'dmey']
-                new_family = random.choice(all_wavelet_families)
-                new_wavelets = [{
-                    's': random.uniform(period / 4, period / 2),
-                    'tau': random.uniform(0, period),
-                    'A': random.uniform(0.8, 1.5)
-                }]
+                # 1. 强制选择“形状突兀、不连续”的基函数来制造形态破坏
+                # haar 呈阶梯状，db2/sym2 也相对尖锐，加入平滑曲线中会非常扎眼
+                sharp_families = ['haar', 'db2', 'sym2']
+                
+                # 尽量选一个当前序列里没有用过的刺头家族
+                current_families = [comp['family'] for comp in anomaly_params_dict['wavelet_components']]
+                available_sharp = [f for f in sharp_families if f not in current_families]
+                new_family = random.choice(available_sharp if available_sharp else sharp_families)
+                
+                # 2. 制造频率（尺度 s）和振幅（A）的巨大反差
+                new_wavelets = []
+                # 随机加入 1 到 2 个高能突刺
+                num_new_wavelets = random.randint(1, 2) 
+                
+                for _ in range(num_new_wavelets):
+                    new_wavelets.append({
+                        # 将尺度 s 压到极小（period/20 到 period/10），产生高频扭曲
+                        's': random.uniform(period / 20, period / 10),
+                        # 随机选一个发生的位置
+                        'tau': random.uniform(0, period),
+                        # 大幅拉升振幅，确保它能撕裂当前的波形轨迹
+                        'A': random.uniform(3.0, 5.0) 
+                    })
+                    
                 anomaly_params_dict['wavelet_components'].append({'family': new_family, 'wavelets': new_wavelets})
+                
                 anomaly_wave, _ = generate_seasonal_wave(
                     period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                 )
-                anomaly_details = "A seasonal wavelet addition anomaly, with a new wavelet component added in the subinterval"
+                
+                anomaly_details = f"季节性小波添加异常，注入{num_new_wavelets}个高能{new_family}小波，创建剧烈的结构扭曲"
 
             elif anomaly_type == "remove_wavelet" and wave_type == 'wavelet':
-                if len(anomaly_params_dict['wavelet_components']) > 1:
-                    # Find the component with the highest energy contribution to remove
-                    max_energy = -1
-                    remove_idx = 0
-                    for idx, comp in enumerate(anomaly_params_dict['wavelet_components']):
-                        # Estimate energy as sum of A/sqrt(s)
+                num_components = len(anomaly_params_dict['wavelet_components'])
+                
+                # 【防投毒机制】：如果只有一个组件，绝对不能直接用 normal_wave 充当异常！
+                # 这种情况下，我们强制把它变成一个极端的振幅衰减异常，确保异常确实存在
+                if num_components <= 1:
+                    anomaly_wave = normal_wave[start:end] * random.uniform(0.1, 0.3)
+                    anomaly_details = "Forced amplitude drop as substitute for wavelet removal (only 1 component existed)"
+                else:
+                    # 【随机难度机制】：不要总是删最大的！
+                    # 我们计算所有组件的能量，但从中随机挑选一个进行删除。
+                    # 为了保证效果，我们给高能量组件更高的被选中概率。
+                    energies = []
+                    for comp in anomaly_params_dict['wavelet_components']:
                         energy = sum(w['A'] / np.sqrt(w['s']) for w in comp['wavelets'])
-                        if energy > max_energy:
-                            max_energy = energy
-                            remove_idx = idx
-                            
+                        energies.append(energy)
+                    
+                    # 将能量转化为被选中的概率权重 (能量越大，越容易被删，但小能量也有机会)
+                    total_energy = sum(energies)
+                    probabilities = [e / total_energy for e in energies]
+                    
+                    # 按权重随机选择一个要删除的组件下标
+                    remove_idx = random.choices(range(num_components), weights=probabilities, k=1)[0]
+                    
+                    removed_family = anomaly_params_dict['wavelet_components'][remove_idx]['family']
                     del anomaly_params_dict['wavelet_components'][remove_idx]
+                    
                     anomaly_wave, _ = generate_seasonal_wave(
                         period, [cur_amp], [0, segment_length], segment_length, wave_type, anomaly_params_dict
                     )
-                    anomaly_details = "A seasonal wavelet removal anomaly, with the most significant wavelet component removed in the subinterval"
-                else:
-                    anomaly_wave = normal_wave[start:end]
-                    anomaly_details = "An attempted seasonal wavelet removal anomaly, with no change as only one wavelet component remains"
+                    anomaly_details = f"季节性小波移除异常，概率性地移除了'{removed_family}'分量，用于测试结构感知能力"
 
             elif anomaly_type == "waveform_inversion":
-                anomaly_wave = -normal_wave[start:end]
-                anomaly_details = "A seasonal waveform inversion anomaly, with the waveform inverted in the subinterval"
+                # 第一步：计算出基础的倒影波形
+                inverted_wave = -normal_wave[start:end]
+                anomaly_wave = inverted_wave.copy()
+                
+                # 第二步：消除断崖，进行首尾交叉渐变缝合 (Cross-fading)
+                fade_len = max(int(segment_length * 0.1), 3)
+                if segment_length > fade_len * 2:
+                    fade_in = np.linspace(0.0, 1.0, fade_len)
+                    fade_out = np.linspace(1.0, 0.0, fade_len)
+                    
+                    # 左边界：原本的正向波形平滑退场，反转的负向波形平滑进场
+                    anomaly_wave[:fade_len] = (normal_wave[start : start + fade_len] * fade_out) + \
+                                              (inverted_wave[:fade_len] * fade_in)
+                                              
+                    # 右边界：反转的负向波形平滑退场，正向波形平滑回归
+                    anomaly_wave[-fade_len:] = (normal_wave[end - fade_len : end] * fade_in) + \
+                                               (inverted_wave[-fade_len:] * fade_out)
+                                               
+                anomaly_details = "A seasonal waveform inversion anomaly, smoothly cross-faded into an inverted waveform to prevent vertical boundary cliffs"
 
             elif anomaly_type == "amplitude_scaling":
                 scale_factor = rand_union(0.5, 0.8, 1.4, 2.0)
-                anomaly_wave = normal_wave[start:end] * scale_factor
-                anomaly_details = f"A seasonal amplitude scaling anomaly, with the amplitude scaled by {scale_factor:.2f} in the subinterval"
-
+                
+                # 第一步：剥离局部基线（均值）
+                # 我们只对波动的部分进行缩放，不改变波浪的绝对高度
+                segment_wave = normal_wave[start:end]
+                local_mean = np.mean(segment_wave)
+                fluctuation = segment_wave - local_mean
+                
+                # 第二步：打造“平滑过渡遮罩（Tapering Mask）”
+                segment_len = end - start
+                # 取整个异常段的 10% 作为左右的渐变过渡区，避免断崖
+                transition_len = max(int(segment_len * 0.1), 3) 
+                
+                # 初始化一个全屏都是目标缩放因子的遮罩
+                mask = np.full(segment_len, scale_factor)
+                
+                # 只有当异常段足够长时，才应用淡入淡出
+                if segment_len > transition_len * 2:
+                    # 左边缘淡入：从 1.0（原本的大小）平滑爬升/下降到 scale_factor
+                    mask[:transition_len] = np.linspace(1.0, scale_factor, transition_len)
+                    # 右边缘淡出：从 scale_factor 平滑恢复回 1.0
+                    mask[-transition_len:] = np.linspace(scale_factor, 1.0, transition_len)
+                
+                # 第三步：将波动部分乘以遮罩，然后再加回基线
+                anomaly_wave = local_mean + (fluctuation * mask)
+                
+                anomaly_details = f"季节性振幅缩放异常，纯粹缩放波动{scale_factor:.2f}倍，平滑过渡以防止边界断崖"
+            
             elif anomaly_type == "noise_injection":
-                noise_level = random.uniform(0.1, 0.2) * cur_amp
-                noise = np.random.normal(0, noise_level, segment_length)
-                anomaly_wave = normal_wave[start:end] + noise
-                anomaly_details = f"A seasonal noise injection anomaly, with noise of level {noise_level:.2f} added in the subinterval"
+                # 【核心改造 1】：压制真实信号 (Signal Attenuation)
+                # 模拟传感器老化、接触不良或被遮挡，导致对真实物理量的捕捉能力急剧下降
+                attenuation_factor = random.uniform(0.1, 0.3)
+                attenuated_wave = normal_wave[start:end] * attenuation_factor
+                
+                # 【核心改造 2】：注入强破坏力的爆裂噪声 (Burst Noise)
+                # 不是温和的 0.1~0.2 倍毛边，而是直接超越原本波浪振幅的巨大方差爆发
+                noise_std = random.uniform(1.0, 2.5) * cur_amp
+                burst_noise = np.random.normal(0, noise_std, segment_length)
+                
+                # 【核心改造 3】：可选的电磁干扰（EMI）共振串入
+                # 真实传感器坏了经常会混入 50Hz/60Hz 的交流电底噪（表现为高频震荡）
+                if random.random() > 0.5:
+                    t = np.linspace(0, segment_length, segment_length)
+                    high_freq_interference = np.sin(t * random.uniform(5.0, 10.0)) * (cur_amp * 0.5)
+                    burst_noise += high_freq_interference
+                
+                # 合成：原本清晰的波浪消失了，变成了一团混乱的杂讯泥潭
+                anomaly_wave = attenuated_wave + burst_noise
+                
+                anomaly_details = f"严重信噪比崩溃异常：真实信号衰减至{attenuation_factor:.2f}倍，被破坏性突发噪声淹没"
 
             # Apply anomaly to subinterval
             y_abnormal[anomaly_start_idx:anomaly_end_idx] = anomaly_wave[anomaly_start_idx - start:anomaly_end_idx - start]
@@ -1088,21 +1445,21 @@ def generate_seasonal(attribute_pool, overall_amplitude, seq_len, num_seasonal_a
             })
 
         # Update seasonal description
-        attribute_pool["seasonal"]['detail'] = f"Time series shows {attribute_pool['seasonal']['type']}: "
+        attribute_pool["seasonal"]['detail'] = f"时间序列呈现{attribute_pool['seasonal']['type']}："
         attribute_pool["seasonal"]["segments"] = []
         for i in range(len(amp)):
             segment_info = {
                 "amplitude": round(amp[i], 2),
                 "position_start": split_points[i],
                 "position_end": split_points[i + 1],
-                "description": f"Periodic fluctuation with amplitude {amp[i]:.1f}, from point {split_points[i]} to point {split_points[i + 1]}"
+                "description": f"振幅为{amp[i]:.1f}的周期性波动，从第{split_points[i]}点到第{split_points[i + 1]}点"
             }
             attribute_pool["seasonal"]["segments"].append(segment_info)
-            attribute_pool["seasonal"]['detail'] += f"Periodic fluctuation with amplitude {amp[i]:.1f}, from point {split_points[i]} to point {split_points[i + 1]}, "
+            attribute_pool["seasonal"]['detail'] += f"振幅为{amp[i]:.1f}的周期性波动，从第{split_points[i]}点到第{split_points[i + 1]}点，"
         attribute_pool["seasonal"]['detail'] = attribute_pool["seasonal"]['detail'][:-2] + "."
     else:
         attribute_pool["seasonal"]["segments"] = []
-        attribute_pool["seasonal"]['detail'] = f"No periodic fluctuations observed, showing {attribute_pool['seasonal']['type']}."
+        attribute_pool["seasonal"]['detail'] = f"未观察到周期性波动，呈现{attribute_pool['seasonal']['type']}。"
     return y_normal, y_abnormal
 
 def get_max_anomaly_length(anomaly_type: str, seq_len: int) -> int:
@@ -1263,18 +1620,38 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
 
         # 处理 "shake" 类型（非持续性）
         if local_char["type"] == "shake":
-            if local_amplitude is None:
-                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
-            local_amplitude *= 0.2
             peak_start = local_position
-            peak_length = random.randint(6, int(seq_len * 0.15))
-            func = random.choice([
-                lambda x: np.random.uniform(-1, 1, peak_length) * local_amplitude / 2,
-                lambda x: np.sin(x[peak_start:peak_start + peak_length] * 5.0) * local_amplitude / 2
-            ])
-            y_abnormal[peak_start:peak_start + peak_length] += func(x)
-            local_char["detail"] = f"A local shake anomaly, with rapid fluctuations of amplitude around {local_amplitude:.2f}"
-            local_char['position_end'] = peak_start + peak_length
+            peak_length = random.randint(10, int(seq_len * 0.15))
+            peak_end = min(seq_len, peak_start + peak_length)
+            actual_length = peak_end - peak_start
+            
+            # 1. 动态获取局部上下文的真实波动程度（复用我们之前提到的局部方差思路）
+            # 为了防止原序列局部太过于平滑导致算出来的 std 为 0，给个基于整体的保底值
+            local_std = np.std(y_normal[max(0, peak_start-20):peak_start]) + 1e-5
+            base_noise_est = overall_amplitude * 0.05
+            effective_std = max(local_std, base_noise_est)
+            
+            # 2. 制造真正的"震荡"：让局部的噪声方差急剧放大 5 到 12 倍
+            volatility_multiplier = random.uniform(5.0, 12.0)
+            shake_amplitude = effective_std * volatility_multiplier
+            
+            # 3. 两种真实的震荡形态：
+            if random.random() > 0.5:
+                # 模式A：机械高频震动 (高频正弦叠加极速衰减/包络)
+                freq = random.uniform(20.0, 50.0) # 极高频
+                envelope = np.hanning(actual_length) # 给震荡加一个汉宁窗，让它有"渐起-高潮-渐弱"的真实物理感
+                shake_wave = np.sin(np.linspace(0, freq, actual_length)) * shake_amplitude * envelope
+            else:
+                # 模式B：宽频湍流/市场剧烈波动 (放大的随机游走或高斯噪声)
+                shake_wave = np.random.normal(0, shake_amplitude, actual_length)
+                # 可选：对随机噪声做个平滑，让它看起来像真实的物理湍流而不是白噪声
+                shake_wave = np.convolve(shake_wave, np.ones(3)/3, mode='same')
+                
+            # 4. 叠加到异常序列上
+            y_abnormal[peak_start:peak_end] += shake_wave
+            
+            local_char["position_end"] = peak_end
+            local_char["detail"] = f"真实抖动（波动性爆发）异常，局部方差放大{volatility_multiplier:.1f}倍"
 
         # 处理 "upward spike" 类型（非持续性）
         elif local_char["type"] == "upward spike":
@@ -1286,7 +1663,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             peak_length = len(spike)
             y_abnormal[peak_start:peak_start + peak_length] += spike
             local_char["position_end"] = peak_start + peak_length
-            local_char["detail"] = f"A local upward spike anomaly, with a sharp rise to amplitude {local_amplitude:.2f}"
+            local_char["detail"] = f"局部向上尖峰异常，急剧上升至振幅{local_amplitude:.2f}"
 
         # 处理 "downward spike" 类型（非持续性）
         elif local_char["type"] == "downward spike":
@@ -1298,7 +1675,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             peak_length = len(spike)
             y_abnormal[peak_start:peak_start + peak_length] += spike
             local_char["position_end"] = peak_start + peak_length
-            local_char["detail"] = f"A local downward spike anomaly, with a sharp drop to amplitude {local_amplitude:.2f}"
+            local_char["detail"] = f"局部向下尖峰异常，急剧下降至振幅{local_amplitude:.2f}"
 
         # 处理 "continuous upward spike" 类型（非持续性）
         elif local_char["type"] == "continuous upward spike":
@@ -1320,7 +1697,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
                 peak_region_start = peak_start + peak_length
             local_char["position_end"] = peak_start + peak_length
             local_amplitude = float(np.mean(all_amplitudes))
-            local_char["detail"] = f"A local continuous upward spike anomaly, featuring {num_peaks} consecutive spikes with amplitudes from {min(all_amplitudes):.2f} to {max(all_amplitudes):.2f}"
+            local_char["detail"] = f"局部连续向上尖峰异常，包含{num_peaks}个连续尖峰，振幅范围从{min(all_amplitudes):.2f}到{max(all_amplitudes):.2f}"
 
         # 处理 "continuous downward spike" 类型（非持续性）
         elif local_char["type"] == "continuous downward spike":
@@ -1342,44 +1719,82 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
                 peak_region_start = peak_start + peak_length
             local_char["position_end"] = peak_start + peak_length
             local_amplitude = float(np.mean(all_amplitudes))
-            local_char["detail"] = f"A local continuous downward spike anomaly, featuring {num_peaks} consecutive spikes with amplitudes from {min(all_amplitudes):.2f} to {max(all_amplitudes):.2f}"
+            local_char["detail"] = f"局部连续向下尖峰异常，包含{num_peaks}个连续尖峰，振幅范围从{min(all_amplitudes):.2f}到{max(all_amplitudes):.2f}"
 
         # 处理 "upward convex" 类型（非持续性）
         elif local_char["type"] == "upward convex":
-            if local_amplitude is None:
-                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            # 1. 动态获取局部上下文，计算真实的背景波动程度
+            window_size = 30
+            start_idx = max(0, local_position - window_size)
+            end_idx = min(seq_len, local_position + window_size)
+            local_std = np.std(y_abnormal[start_idx:end_idx]) + 1e-5
+            
+            # 2. 摒弃全局振幅，让山丘的高度成为局部波动的 3 到 6 倍
+            height = np.random.uniform(3.0, 6.0) * local_std
+            
+            # 3. 确定山丘的总底座长度 (占全长的 3% 到 10%)
+            convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.1))
             convex_start = local_position
-            start_length, end_length = random.randint(1, 5), random.randint(1, 5)
-            # may exceed the sequence length
-            convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.2))
-            y_abnormal[convex_start:convex_start + start_length] += generate_ts_change(start_length, local_amplitude)
-            y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += local_amplitude
-            # may discrete
-            y_abnormal[convex_start + start_length + convex_length:convex_start + start_length + convex_length + end_length] += generate_ts_change(end_length, -local_amplitude) + local_amplitude
-            local_char["position_end"] = convex_start + start_length + convex_length + end_length
-            if random.random() > 0.7:
-                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.sin((0.8 + np.abs(random.normalvariate(0.0, 2.0))) * x)[convex_start + start_length:convex_start + start_length + convex_length]
-            if random.random() > 0.7:
-                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.random.uniform(-1.0, 1.0, convex_length) * np.random.uniform(0.1, 0.5) * local_amplitude
-            local_char["detail"] = f"A local upward convex anomaly, with a convex shape reaching height {local_amplitude:.2f}"
+            convex_end = min(seq_len, convex_start + convex_length)
+            actual_length = convex_end - convex_start
+            
+            if actual_length > 5:
+                # 4. 核心数学重构：利用余弦函数生成平滑的倒 U 型抛物曲线
+                # t 从 0 走到 2π
+                t = np.linspace(0, 2 * np.pi, actual_length)
+                # (1 - cos(t)) 的范围是 0 到 2，乘以 height/2 后，恰好是从 0 到 height 再到 0
+                convex_curve = (1 - np.cos(t)) * (height / 2)
+                
+                # 5. 将完美的山丘曲线叠加到原序列上，天衣无缝
+                y_abnormal[convex_start:convex_end] += convex_curve
+                
+                # 6. 可选：在山丘顶部注入极微量的局部阻尼噪声，增加物理真实感
+                if random.random() > 0.5:
+                    noise = np.random.normal(0, local_std * 0.2, actual_length)
+                    # 利用半波正弦遮罩，确保噪声集中在山顶，边缘依然保持绝对平滑
+                    noise_mask = np.sin(t / 2) 
+                    y_abnormal[convex_start:convex_end] += noise * noise_mask
+
+            local_char["position_end"] = convex_end
+            local_char["detail"] = f"真实向上凸起异常，由反余弦曲线塑造，平滑达到动态高度{height:.2f}"
 
         # 处理 "downward convex" 类型（非持续性）
         elif local_char["type"] == "downward convex":
-            if local_amplitude is None:
-                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 2.0))) * overall_amplitude
+            # 1. 动态获取局部上下文，决定坑的深度
+            window_size = 30
+            start_idx = max(0, local_position - window_size)
+            end_idx = min(seq_len, local_position + window_size)
+            local_std = np.std(y_abnormal[start_idx:end_idx]) + 1e-5
+            
+            # 坑的深度为局部波动的 3 到 6 倍
+            depth = np.random.uniform(3.0, 6.0) * local_std
+            
+            # 2. 确定凹陷的总长度 (占全长的 3% 到 10%)
+            convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.1))
             convex_start = local_position
-            start_length, end_length = random.randint(1, 5), random.randint(1, 5)
-            convex_length = random.randint(int(seq_len * 0.03), int(seq_len * 0.2))
-            y_abnormal[convex_start:convex_start + start_length] += generate_ts_change(start_length, -local_amplitude)
-            y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] -= local_amplitude
-            # may discrete
-            y_abnormal[convex_start + start_length + convex_length:convex_start + start_length + convex_length + end_length] += generate_ts_change(end_length, local_amplitude) - local_amplitude
-            local_char["position_end"] = convex_start + start_length + convex_length + end_length
-            if random.random() > 0.7:
-                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.sin((0.8 + np.abs(random.normalvariate(0.0, 2.0))) * x)[convex_start + start_length:convex_start + start_length + convex_length]
-            if random.random() > 0.7:
-                y_abnormal[convex_start + start_length:convex_start + start_length + convex_length] += np.random.uniform(-1.0, 1.0, convex_length) * np.random.uniform(0.1, 0.5) * local_amplitude
-            local_char["detail"] = f"A local downward convex anomaly, with a convex shape reaching depth {local_amplitude:.2f}"
+            convex_end = min(seq_len, convex_start + convex_length)
+            actual_length = convex_end - convex_start
+            
+            if actual_length > 5:
+                # 3. 核心数学重构：利用余弦函数生成平滑的 U 型抛物曲线
+                # t 从 0 走到 2π，cos(t) 从 1 走到 -1 再回到 1
+                # 我们稍作变换，生成一个两端为 0，中间为 -depth 的平滑下凹曲线
+                t = np.linspace(0, 2 * np.pi, actual_length)
+                # convex_curve 的范围是 0 到 -depth
+                convex_curve = (np.cos(t) - 1) * (depth / 2)
+                
+                # 4. 将完美的 U 型曲线叠加到原序列上
+                y_abnormal[convex_start:convex_end] += convex_curve
+                
+                # 5. 可选：在坑底注入极微量的局部形态噪声，增加真实感（而不是失控的全局正弦波）
+                if random.random() > 0.5:
+                    noise = np.random.normal(0, local_std * 0.2, actual_length)
+                    # 利用半波正弦遮罩，确保噪声集中在坑底，边缘平滑过渡
+                    noise_mask = np.sin(t / 2) 
+                    y_abnormal[convex_start:convex_end] += noise * noise_mask
+
+            local_char["position_end"] = convex_end
+            local_char["detail"] = f"真实向下凹陷异常，由余弦半波塑造，平滑达到动态深度{-depth:.2f}"
 
         # 处理 "sudden increase" 类型（持续性）
         elif local_char["type"] == "sudden increase":
@@ -1398,9 +1813,9 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
                 position_end = local_position + drop_length + recover_length
                 shift = local_amplitude - recover_amplitude
             local_char["position_end"] = position_end
-            local_char["detail"] = f"A local sudden increase anomaly, with a sharp rise of {local_amplitude:.2f}"
+            local_char["detail"] = f"局部突然增加异常，急剧上升{local_amplitude:.2f}"
             if 'recover_amplitude' in locals():
-                local_char["detail"] += f", followed by a partial decrease of {recover_amplitude:.2f}"
+                local_char["detail"] += f"，随后部分下降{recover_amplitude:.2f}"
             level_shifts.append((position_end, shift))
 
         # 处理 "sudden decrease" 类型（持续性）
@@ -1420,9 +1835,9 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
                 position_end = local_position + drop_length + recover_length
                 shift = -local_amplitude + recover_amplitude
             local_char["position_end"] = position_end
-            local_char["detail"] = f"A local sudden decrease anomaly, with a sharp drop of {local_amplitude:.2f}"
+            local_char["detail"] = f"局部突然减少异常，急剧下降{local_amplitude:.2f}"
             if 'recover_amplitude' in locals():
-                local_char["detail"] += f", followed by a partial increase of {recover_amplitude:.2f}"
+                local_char["detail"] += f"，随后部分上升{recover_amplitude:.2f}"
             level_shifts.append((position_end, shift))
 
         # 处理 "rapid rise followed by slow decline" 类型（非持续性）
@@ -1434,7 +1849,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
             y_abnormal[local_position + rise_length:local_position + rise_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
             local_char["position_end"] = local_position + rise_length + fall_length
-            local_char["detail"] = f"A local rapid rise followed by slow decline anomaly, with a rise amplitude of {local_amplitude:.2f}"
+            local_char["detail"] = f"局部快速上升后缓慢下降异常，上升振幅为{local_amplitude:.2f}"
 
         # 处理 "slow rise followed by rapid decline" 类型（非持续性）
         elif local_char["type"] == "slow rise followed by rapid decline":
@@ -1445,7 +1860,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[local_position:local_position + rise_length] += generate_ts_change(rise_length, local_amplitude)
             y_abnormal[local_position + rise_length:local_position + rise_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
             local_char["position_end"] = local_position + rise_length + fall_length
-            local_char["detail"] = f"A local slow rise followed by rapid decline anomaly, with a rise amplitude of {local_amplitude:.2f}"
+            local_char["detail"] = f"局部缓慢上升后快速下降异常，上升振幅为{local_amplitude:.2f}"
 
         # 处理 "rapid decline followed by slow rise" 类型（非持续性）
         elif local_char["type"] == "rapid decline followed by slow rise":
@@ -1456,7 +1871,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
             y_abnormal[local_position + drop_length:local_position + drop_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
             local_char["position_end"] = local_position + drop_length + rise_length
-            local_char["detail"] = f"A local rapid decline followed by slow rise anomaly, with a decline amplitude of {local_amplitude:.2f}"
+            local_char["detail"] = f"局部快速下降后缓慢上升异常，下降振幅为{local_amplitude:.2f}"
 
         # 处理 "slow decline followed by rapid rise" 类型（非持续性）
         elif local_char["type"] == "slow decline followed by rapid rise":
@@ -1467,7 +1882,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[local_position:local_position + drop_length] += generate_ts_change(drop_length, -local_amplitude)
             y_abnormal[local_position + drop_length:local_position + drop_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
             local_char["position_end"] = local_position + drop_length + rise_length
-            local_char["detail"] = f"A local slow decline followed by rapid rise anomaly, with a decline amplitude of {local_amplitude:.2f}"
+            local_char["detail"] = f"局部缓慢下降后快速上升异常，下降振幅为{local_amplitude:.2f}"
 
         # 处理 "decrease after upward spike" 类型（持续性）
         elif local_char["type"] == "decrease after upward spike":
@@ -1482,7 +1897,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[peak_start + peak_length:peak_start + peak_length + fall_length] += generate_ts_change(fall_length, -fall_amplitude)
             y_abnormal[peak_start + peak_length + fall_length:] -= fall_amplitude
             local_char["position_end"] = peak_start + peak_length + fall_length
-            local_char["detail"] = f"A local upward spike followed by decrease anomaly, with spike amplitude {local_amplitude:.2f} and subsequent decrease {fall_amplitude:.2f}"
+            local_char["detail"] = f"局部向上尖峰后下降异常，尖峰振幅{local_amplitude:.2f}，随后下降{fall_amplitude:.2f}"
             level_shifts.append((peak_start + peak_length + fall_length, -fall_amplitude))
 
         # 处理 "increase after downward spike" 类型（持续性）
@@ -1498,40 +1913,59 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[peak_start + peak_length:peak_start + peak_length + rise_length] += generate_ts_change(rise_length, fall_amplitude)
             y_abnormal[peak_start + peak_length + rise_length:] += fall_amplitude
             local_char["position_end"] = peak_start + peak_length + rise_length
-            local_char["detail"] = f"A local downward spike followed by increase anomaly, with spike amplitude {local_amplitude:.2f} and subsequent increase {fall_amplitude:.2f}"
+            local_char["detail"] = f"局部向下尖峰后上升异常，尖峰振幅{local_amplitude:.2f}，随后上升{fall_amplitude:.2f}"
             level_shifts.append((peak_start + peak_length + rise_length, fall_amplitude))
 
-        # 处理 "increase after upward spike" 类型（持续性）
+        # --- 改造 1：向上尖峰后永久上升 (Increase after upward spike) ---
         elif local_char["type"] == "increase after upward spike":
-            if local_amplitude is None:
-                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
+            # 1. 动态获取局部方差，防止被淹没
+            local_std = max(np.std(y_normal[max(0, local_position-20):local_position]), overall_amplitude * 0.05) + 1e-5
+            
+            # 2. 物理参数设计
+            spike_amp = random.uniform(5.0, 10.0) * local_std         # 瞬间爆发的极高尖峰
+            final_shift = random.uniform(0.3, 0.7) * spike_amp        # 无法完全恢复，永久停留在尖峰的 30%~70% 处
+            
+            rise_len = random.randint(1, 3)                           # 极速飙升
+            fall_len = random.randint(2, 8)                           # 快速但不完全的回落
+            
+            # 3. 构建连续的相对增量 (避免跌回 0)
+            spike_rise = generate_ts_change(rise_len, spike_amp, add_random_noise=False)
+            # 翻转逻辑：从最高点 spike_amp，缓缓滑落到 final_shift，绝对不碰 0
+            spike_fall = spike_amp - generate_ts_change(fall_len, spike_amp - final_shift, add_random_noise=False)
+            
+            # 4. 一次性注入连贯波形
             peak_start = local_position
-            spike = generate_spike(local_amplitude)
-            peak_length = len(spike)
-            fall_length = random.randint(2, int(seq_len * 0.05))
-            y_abnormal[peak_start:peak_start + peak_length] += spike
-            y_abnormal[peak_start + peak_length:peak_start + peak_length + fall_length] += generate_ts_change(fall_length, fall_amplitude)
-            y_abnormal[peak_start + peak_length + fall_length:] += fall_amplitude
-            local_char["position_end"] = peak_start + peak_length + fall_length
-            local_char["detail"] = f"A local upward spike followed by increase anomaly, with spike amplitude {local_amplitude:.2f} and subsequent increase {fall_amplitude:.2f}"
-            level_shifts.append((peak_start + peak_length + fall_length, fall_amplitude))
+            y_abnormal[peak_start : peak_start+rise_len] += spike_rise
+            y_abnormal[peak_start+rise_len : peak_start+rise_len+fall_len] += spike_fall
+            y_abnormal[peak_start+rise_len+fall_len:] += final_shift  # 永久移位
+            
+            local_char["position_end"] = peak_start + rise_len + fall_len
+            local_char["detail"] = f"脉冲响应异常：向上尖峰至{spike_amp:.2f}，部分恢复至永久水平增加{final_shift:.2f}"
+            level_shifts.append((peak_start + rise_len + fall_len, final_shift))
 
-        # 处理 "decrease after downward spike" 类型（持续性）
+
+        # --- 改造 2：向下尖峰后永久下降 (Decrease after downward spike) ---
         elif local_char["type"] == "decrease after downward spike":
-            if local_amplitude is None:
-                local_amplitude = (0.8 + np.abs(random.normalvariate(0.0, 6.0))) * overall_amplitude
-            fall_amplitude = random.uniform(0.1, 0.7) * local_amplitude
+            local_std = max(np.std(y_normal[max(0, local_position-20):local_position]), overall_amplitude * 0.05) + 1e-5
+            
+            # 负向冲击
+            spike_amp = -random.uniform(5.0, 10.0) * local_std        # 向下的深坑
+            final_shift = random.uniform(0.3, 0.7) * spike_amp        # 永久停留在深坑的 30%~70% 处
+            
+            rise_len = random.randint(1, 3)
+            fall_len = random.randint(2, 8)
+            
+            spike_rise = generate_ts_change(rise_len, spike_amp, add_random_noise=False)
+            spike_fall = spike_amp - generate_ts_change(fall_len, spike_amp - final_shift, add_random_noise=False)
+            
             peak_start = local_position
-            spike = generate_spike(-local_amplitude)
-            peak_length = len(spike)
-            rise_length = random.randint(2, int(seq_len * 0.05))
-            y_abnormal[peak_start:peak_start + peak_length] += spike
-            y_abnormal[peak_start + peak_length:peak_start + peak_length + rise_length] += generate_ts_change(rise_length, -fall_amplitude)
-            y_abnormal[peak_start + peak_length + rise_length:] -= fall_amplitude
-            local_char["position_end"] = peak_start + peak_length + rise_length
-            local_char["detail"] = f"A local downward spike followed by decrease anomaly, with spike amplitude {local_amplitude:.2f} and subsequent decrease {fall_amplitude:.2f}"
-            level_shifts.append((peak_start + peak_length + rise_length, -fall_amplitude))
+            y_abnormal[peak_start : peak_start+rise_len] += spike_rise
+            y_abnormal[peak_start+rise_len : peak_start+rise_len+fall_len] += spike_fall
+            y_abnormal[peak_start+rise_len+fall_len:] += final_shift
+            
+            local_char["position_end"] = peak_start + rise_len + fall_len
+            local_char["detail"] = f"脉冲响应异常：向下尖峰至{spike_amp:.2f}，部分恢复至永久水平下降{final_shift:.2f}"
+            level_shifts.append((peak_start + rise_len + fall_len, final_shift))
 
         # 处理 "wide upward spike" 类型（非持续性）
         elif local_char["type"] == "wide upward spike":
@@ -1545,7 +1979,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[local_position + rise_length:local_position + rise_length + peak_length] += local_amplitude
             y_abnormal[local_position + rise_length + peak_length:local_position + rise_length + peak_length + fall_length] += generate_ts_change(fall_length, -local_amplitude) + local_amplitude
             local_char["position_end"] = local_position + rise_length + peak_length + fall_length
-            local_char["detail"] = f"A local wide upward spike anomaly, with amplitude {local_amplitude:.2f}"
+            local_char["detail"] = f"局部宽幅向上尖峰异常，振幅为{local_amplitude:.2f}"
 
         # 处理 "outlier" 类型（单点异常）
         elif local_char["type"] == "outlier":
@@ -1555,7 +1989,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             direction = 1 if random.random() > 0.5 else -1
             y_abnormal[local_position] += direction * local_amplitude
             local_char["position_end"] = local_position + 1
-            local_char["detail"] = f"A single point outlier with {'positive' if direction > 0 else 'negative'} amplitude {local_amplitude:.2f}"
+            local_char["detail"] = f"单点离群值，{'正向' if direction > 0 else '负向'}振幅为{local_amplitude:.2f}"
 
         # 处理 "wide downward spike" 类型（非持续性）
         elif local_char["type"] == "wide downward spike":
@@ -1569,7 +2003,7 @@ def generate_local_chars(attribute_pool, overall_amplitude, seq_len, contrast=Tr
             y_abnormal[local_position + drop_length:local_position + drop_length + peak_length] -= local_amplitude
             y_abnormal[local_position + drop_length + peak_length:local_position + drop_length + peak_length + rise_length] += generate_ts_change(rise_length, local_amplitude) - local_amplitude
             local_char["position_end"] = local_position + drop_length + peak_length + rise_length
-            local_char["detail"] = f"A local wide downward spike anomaly, with amplitude {local_amplitude:.2f}"
+            local_char["detail"] = f"局部宽幅向下尖峰异常，振幅为{local_amplitude:.2f}"
 
         local_char['amplitude'] = local_amplitude
 
@@ -1601,13 +2035,13 @@ def generate_trend(attribute_pool, y_normal, y_abnormal, overall_amplitude, over
         cur_value = generate_ts_change(seq_len, -amplitude, add_random_noise=False) + bias
         y_normal += cur_value
         y_abnormal += cur_value
-        attribute_pool["trend"]["detail"] = f"From the perspective of the slope, the overall trend is decreasing. "
+        attribute_pool["trend"]["detail"] = f"从斜率角度来看，整体趋势呈下降趋势。"
         attribute_pool["trend"]["trend_list"] = [("decrease", 0, seq_len - 1)]
     elif trend == "increase":
         cur_value = generate_ts_change(seq_len, amplitude, add_random_noise=False) + bias
         y_normal += cur_value
         y_abnormal += cur_value
-        attribute_pool["trend"]["detail"] = f"From the perspective of the slope, the overall trend is increasing. "
+        attribute_pool["trend"]["detail"] = f"从斜率角度来看，整体趋势呈上升趋势。"
         attribute_pool["trend"]["trend_list"] = [("increase", 0, seq_len - 1)]
     elif trend == "multiple":
         # Ensure the generated trend has more than one type
@@ -1618,7 +2052,7 @@ def generate_trend(attribute_pool, y_normal, y_abnormal, overall_amplitude, over
         trend_ts = generate_trend_curve(seq_len=seq_len, points=points)[1]
         y_normal += trend_ts * amplitude
         y_abnormal += trend_ts * amplitude
-        attribute_pool["trend"]["detail"] = "From the perspective of the slope, the overall trend contains multiple different segments: " + generate_trend_prompt(points)
+        attribute_pool["trend"]["detail"] = "从斜率角度来看，整体趋势包含多个不同段落：" + generate_trend_prompt(points)
         attribute_pool["trend"]["trend_list"] = generate_trend_list(points, seq_len)
     elif trend == "arima":
         arima_ts, arima_para = generate_arima_series(length=seq_len)
@@ -1628,22 +2062,22 @@ def generate_trend(attribute_pool, y_normal, y_abnormal, overall_amplitude, over
             amplitude /= 1.5
         y_normal += arima_ts / (arima_ts.max() - arima_ts.min()) * amplitude 
         y_abnormal += arima_ts / (arima_ts.max() - arima_ts.min()) * amplitude 
-        attribute_pool["trend"]["detail"] = "From the perspective of the slope, the overall trend is generated by ARIMA model with parameters: " + str(arima_para)
+        attribute_pool["trend"]["detail"] = "从斜率角度来看，整体趋势由ARIMA模型生成，参数为：" + str(arima_para)
         attribute_pool["trend"]["trend_list"] = [("arima", 0, seq_len - 1)]
     elif trend == "keep steady":
         y_normal += bias
         y_abnormal += bias
-        attribute_pool["trend"]["detail"] = f"From the perspective of the slope, the overall trend is steady. "
+        attribute_pool["trend"]["detail"] = f"从斜率角度来看，整体趋势保持平稳。"
         attribute_pool["trend"]["trend_list"] = [("keep steady", 0, seq_len - 1)]
 
     # Find increase or decrease in local char
     local_phase_change = [i['type'] for i in attribute_pool["local"] if 'increase' in i['type'] or 'decrease' in i['type']]
     if len(local_phase_change):
-        attribute_pool["trend"]["detail"] += f"However, local phase changes were observed, including: {', '.join(local_phase_change)}. "
+        attribute_pool["trend"]["detail"] += f"然而，观察到局部相位变化，包括：{', '.join(local_phase_change)}。"
     attribute_pool["trend"]["start"] = round(float(y_normal[0]), 2)
     # attribute_pool["trend"]["amplitude"] = round(float(y_normal[-1] - y_normal[0]), 2)
-    attribute_pool["trend"]["detail"] += (f"The value of time series starts from around {float(y_normal[0]):.2f} and ends at around {float(y_normal[-1]):.2f}, "
-                                          f"with an overall amplitude of {float(y_normal[-1] - y_normal[0]):.2f}. ")
+    attribute_pool["trend"]["detail"] += (f"时间序列的值起始约为{float(y_normal[0]):.2f}，结束约为{float(y_normal[-1]):.2f}，"
+                                          f"整体振幅为{float(y_normal[-1] - y_normal[0]):.2f}。")
     return y_normal, y_abnormal
 
 def generate_split_points(seq_len: int, num_segments: int) -> list:
@@ -1738,10 +2172,10 @@ def generate_time_series(attribute_pool, seq_len=512, num_seasonal_anomalies=Non
 
         if attribute_pool["frequency"]['type'] == "no periodicity":
             attribute_pool["frequency"]['period'] = 0.0
-            attribute_pool["frequency"]['detail'] = "No significant periodic fluctuations observed, overall almost no periodicity. "
+            attribute_pool["frequency"]['detail'] = "未观察到显著的周期性波动，整体几乎没有周期性。"
         else:
             attribute_pool["frequency"]['period'] = round(period, 1)
-            attribute_pool["frequency"]['detail'] = f"Each fluctuation period is approximately {period:.1f} points, thus the overall fluctuation is {attribute_pool['frequency']['type']}. "
+            attribute_pool["frequency"]['detail'] = f"每个波动周期约为{period:.1f}个点，因此整体波动为{attribute_pool['frequency']['type']}。"
 
     # Set an overall amplitude for all attributes (to ensure the time series is not too flat)
     if 'overall_amplitude' in attribute_pool and 'overall_bias' in attribute_pool:
@@ -1818,7 +2252,7 @@ def attribute_to_text(time_series: np.ndarray, attribute_pool: dict, generate_va
 
     detailed_description = ''
     if 'length' in include_attributes:
-        detailed_description += f"The length of the time series is {seq_len}. "
+        detailed_description += f"时间序列的长度为{seq_len}。"
     if 'trend' in include_attributes:
         detailed_description += f"{attribute_pool['trend']['detail']}"
     if 'periodicity' in include_attributes:
@@ -1829,16 +2263,16 @@ def attribute_to_text(time_series: np.ndarray, attribute_pool: dict, generate_va
         detailed_description += attribute_pool['noise']['detail']
     if 'local' in include_attributes:
         if len(attribute_pool["local"]):
-            detailed_description += 'In terms of local characteristics, ' + ";".join([f"{i['detail']}, forming a {i['type']}" for i in attribute_pool['local']]) + '. '
+            detailed_description += '在局部特征方面，' + "；".join([f"{i['detail']}，形成{i['type']}" for i in attribute_pool['local']]) + '。'
         else:
-            detailed_description += 'No local characteristics are found. '
+            detailed_description += '未发现局部特征。'
     if 'statistic' in include_attributes:
-        detailed_description += f"Specific data details: The time series is divided into 32 segments, with the approximate mean values for each {seq_len // 32}-point interval being: {segment_mean}. The maximum value of the entire series is {max_value}, and the minimum value is {min_value}."
+        detailed_description += f"具体数据细节：时间序列被分为32段，每{seq_len // 32}个点的区间的近似均值分别为：{segment_mean}。整个序列的最大值为{max_value}，最小值为{min_value}。"
     if 'periodicity' in include_attributes:
         detailed_description += attribute_pool['seasonal']['detail']
         if "seasonal_anomalies" in attribute_pool and attribute_pool["seasonal_anomalies"]:
             for anomaly in attribute_pool["seasonal_anomalies"]:
-                detailed_description += f" Anomalous {anomaly['type']} observed between point {anomaly['start']} and {anomaly['end']}: {anomaly['details']}. "
+                detailed_description += f"在第{anomaly['start']}点到第{anomaly['end']}点之间观察到异常{anomaly['type']}：{anomaly['details']}。"
 
     return detailed_description
 
@@ -1854,14 +2288,14 @@ def attribute_to_caption(time_series: np.ndarray, attribute_pool: dict, generate
 
     # Some basic attribute_pool
     detailed_description = ''
-    detailed_description += f"The length of the time series is {seq_len}. "
+    detailed_description += f"时间序列的长度为{seq_len}。"
     detailed_description += attribute_pool['seasonal']['detail']
     if "no" not in attribute_pool['seasonal']['type']:
         detailed_description += attribute_pool['frequency']['detail']
     detailed_description += attribute_pool['noise']['detail']
 
     # Combine the multiple attribute_pool
-    detailed_description += "In terms of the trend and changes of this time series: At the beginning, "
+    detailed_description += "关于该时间序列的趋势和变化：在最开始，"
     all_local_changes = dict((int(v['position_start']), v) for v in attribute_pool['local'])
     cur_pos = 0
     while True:
@@ -1878,30 +2312,30 @@ def attribute_to_caption(time_series: np.ndarray, attribute_pool: dict, generate
             nxt_pos = later_changes[0]
             cur_change = [k for k in attribute_pool["local"] if k['position_start'] == nxt_pos][0]
             if nxt_pos > cur_pos:
-                detailed_description += f"from point {cur_pos} to {nxt_pos}, the time series {cur_trend[0]} with values from {float(time_series[cur_pos]):.2f} to {float(time_series[nxt_pos]):.2f}; "
-            detailed_description += f"from point {cur_change['position_start']} to point {cur_change['position_end']}, {cur_change['detail']}, forming a {cur_change['type']}; "
+                detailed_description += f"从第{cur_pos}点到第{nxt_pos}点，时间序列{cur_trend[0]}，数值从{float(time_series[cur_pos]):.2f}到{float(time_series[nxt_pos]):.2f}；"
+            detailed_description += f"从第{cur_change['position_start']}点到第{cur_change['position_end']}点，{cur_change['detail']}，形成{cur_change['type']}；"
             cur_pos = cur_change['position_end']
         elif (len(later_changes) > 0 and len(later_trend) > 0 and later_changes[0] >= later_trend[0]) or (len(later_trend) > 0 and len(later_changes) == 0):
             # Later is a trend
             nxt_pos = later_trend[0]
             nxt_trend = [k for k in attribute_pool["trend"]["trend_list"] if k[1] == nxt_pos]
             if nxt_pos > cur_pos:
-                detailed_description += f"from point {cur_pos} to {nxt_pos}, the time series {cur_trend[0]} with values from {float(time_series[cur_pos]):.2f} to {float(time_series[nxt_pos]):.2f}, and then the trend of the time series changes to {nxt_trend[0][0]}; "
+                detailed_description += f"从第{cur_pos}点到第{nxt_pos}点，时间序列{cur_trend[0]}，数值从{float(time_series[cur_pos]):.2f}到{float(time_series[nxt_pos]):.2f}，然后时间序列的趋势变为{nxt_trend[0][0]}；"
             cur_pos = nxt_pos
         else:
             # Later is the end
             nxt_pos = seq_len - 1
             if nxt_pos > cur_pos:
-                detailed_description += f"finally, from point {cur_pos} to {nxt_pos}, the time series {cur_trend[0]} with values from {float(time_series[cur_pos]):.2f} to {float(time_series[nxt_pos]):.2f}. "
+                detailed_description += f"最后，从第{cur_pos}点到第{nxt_pos}点，时间序列{cur_trend[0]}，数值从{float(time_series[cur_pos]):.2f}到{float(time_series[nxt_pos]):.2f}。"
             break
     
     if generate_values:
-        detailed_description += f"Specific data details: The time series is divided into 32 segments, with the approximate mean values for each {seq_len // 32}-point interval being: {segment_mean}. The maximum value of the entire series is {max_value}, and the minimum value is {min_value}, the start value is {float(time_series[0]):.2f}, the end value if {float(time_series[-1]):.2f}. "
+        detailed_description += f"具体数据细节：时间序列被分为32段，每{seq_len // 32}个点的区间的近似均值分别为：{segment_mean}。整个序列的最大值为{max_value}，最小值为{min_value}，起始值为{float(time_series[0]):.2f}，结束值为{float(time_series[-1]):.2f}。"
         
         # Random choose some points
         for _ in range(5):
             cur_pos = random.choice(list(range(seq_len)))
-            detailed_description += f"The value of point {cur_pos} is {float(time_series[cur_pos]):.2f}. "
+            detailed_description += f"第{cur_pos}点的值为{float(time_series[cur_pos]):.2f}。"
 
     return detailed_description
 

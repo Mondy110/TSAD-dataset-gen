@@ -107,7 +107,7 @@ def generate_trend_curve(seq_len, points):
 
 def generate_trend_prompt(points):
     """
-    Generate an English description of the trend between key points.
+    Generate a Chinese description of the trend between key points.
 
     Parameters
     ----------
@@ -117,14 +117,14 @@ def generate_trend_prompt(points):
     Returns
     -------
     prompt : str
-        English description of the trend pattern.
+        Chinese description of the trend pattern.
     """
     if not points or len(points) < 2:
-        return "Insufficient points to determine trends."
+        return "点数不足以确定趋势。"
 
     y_values = [y for _, y in points]
     curve_range = max(y_values) - min(y_values)
-    
+
     if curve_range == 0:
         curve_range = 1
 
@@ -163,23 +163,19 @@ def generate_trend_prompt(points):
         point_end = points[end]
 
         if trend == "increasing":
-            article = "an increasing trend"
+            article = "上升趋势"
         elif trend == "decreasing":
-            article = "a decreasing trend"
+            article = "下降趋势"
         else:
-            article = "a stable trend"
+            article = "平稳趋势"
 
         if end - start > 1:
-            variation_note = "with some variation in slope"
+            variation_note = "，斜率有一定变化"
         else:
             variation_note = ""
 
-        if variation_note:
-            sentence = (f"From point {point_start[0]} to point {point_end[0]}, "
-                       f"there is {article} {variation_note}.")
-        else:
-            sentence = (f"From point {point_start[0]} to point {point_end[0]}, "
-                       f"there is {article}.")
+        sentence = (f"从第{point_start[0]}点到第{point_end[0]}点，"
+                   f"呈现{article}{variation_note}。")
 
         prompt_segments.append(sentence)
 
